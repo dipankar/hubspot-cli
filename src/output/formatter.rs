@@ -1,0 +1,339 @@
+//! Output formatter and utilities.
+
+use serde::Serialize;
+
+use crate::cli::OutputFormat;
+use crate::error::{ErrorResponse, HubspotError, Result};
+
+/// Output formatter enum for different output formats.
+#[derive(Debug, Clone)]
+pub enum Formatter {
+    Json { pretty: bool },
+    Table,
+    Csv,
+}
+
+impl Formatter {
+    /// Create a formatter from OutputFormat.
+    pub fn from_format(format: OutputFormat) -> Self {
+        match format {
+            OutputFormat::Json => Self::Json { pretty: false },
+            OutputFormat::JsonPretty => Self::Json { pretty: true },
+            OutputFormat::Table => Self::Table,
+            OutputFormat::Csv => Self::Csv,
+        }
+    }
+
+    /// Format a successful response.
+    pub fn format_success<T: Serialize>(&self, data: &T) -> Result<String> {
+        match self {
+            Self::Json { pretty } => {
+                let response = SuccessResponse::new(data);
+                let json = if *pretty {
+                    serde_json::to_string_pretty(&response)
+                } else {
+                    serde_json::to_string(&response)
+                };
+                json.map_err(|e| {
+                    HubspotError::Io(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        format!("JSON serialization error: {}", e),
+                    ))
+                })
+            }
+            Self::Table => {
+                let value = serde_json::to_value(data).map_err(|e| {
+                    HubspotError::Io(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        format!("Serialization error: {}", e),
+                    ))
+                })?;
+                Ok(format_as_table(&value))
+            }
+            Self::Csv => {
+                let value = serde_json::to_value(data).map_err(|e| {
+                    HubspotError::Io(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        format!("Serialization error: {}", e),
+                    ))
+                })?;
+                Ok(format_as_csv(&value))
+            }
+        }
+    }
+
+    /// Format an error response.
+    pub fn format_error(&self, error: &HubspotError) -> String {
+        let response = ErrorResponse::from_error(error);
+        match self {
+            Self::Json { pretty } => {
+                if *pretty {
+                    serde_json::to_string_pretty(&response)
+                        .unwrap_or_else(|_| format!("{{\"error\": \"{}\"}}", error))
+                } else {
+                    serde_json::to_string(&response)
+                        .unwrap_or_else(|_| format!("{{\"error\": \"{}\"}}", error))
+                }
+            }
+            Self::Table => {
+                format!(
+                    "Error: {}\n\nCode: {}\nCategory: {:?}\n\nSuggestions:\n{}",
+                    response.error.message,
+                    response.error.code,
+                    response.error.category,
+                    response
+                        .error
+                        .suggestions
+                        .iter()
+                        .map(|s| format!("  - {}", s))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                )
+            }
+            Self::Csv => {
+                format!(
+                    "code,message\n{},\"{}\"",
+                    response.error.code,
+                    response.error.message.replace('"', "\"\"")
+                )
+            }
+        }
+    }
+
+    /// Print a successful response to stdout.
+    pub fn print_success<T: Serialize>(&self, data: &T) -> Result<()> {
+        let output = self.format_success(data)?;
+        println!("{}", output);
+        Ok(())
+    }
+
+    /// Print an error response to stderr.
+    pub fn print_error(&self, error: &HubspotError) {
+        let output = self.format_error(error);
+        eprintln!("{}", output);
+    }
+}
+
+/// Standard response wrapper for JSON output.
+#[derive(Debug, Serialize)]
+pub struct SuccessResponse<'a, T: Serialize> {
+    pub success: bool,
+    pub data: &'a T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paging: Option<PagingInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ResponseMetadata>,
+}
+
+impl<'a, T: Serialize> SuccessResponse<'a, T> {
+    /// Create a new success response without paging.
+    pub fn new(data: &'a T) -> Self {
+        Self {
+            success: true,
+            data,
+            paging: None,
+            metadata: None,
+        }
+    }
+
+    /// Create a success response with paging info.
+    pub fn with_paging(data: &'a T, paging: PagingInfo) -> Self {
+        Self {
+            success: true,
+            data,
+            paging: Some(paging),
+            metadata: None,
+        }
+    }
+}
+
+/// Pagination information.
+#[derive(Debug, Clone, Serialize)]
+pub struct PagingInfo {
+    /// Cursor for the next page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    /// Whether there are more results.
+    pub has_more: bool,
+    /// Total count (if available).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+}
+
+impl PagingInfo {
+    /// Create paging info indicating no more results.
+    pub fn end() -> Self {
+        Self {
+            next_cursor: None,
+            has_more: false,
+            total: None,
+        }
+    }
+
+    /// Create paging info with a next cursor.
+    pub fn next(cursor: String) -> Self {
+        Self {
+            next_cursor: Some(cursor),
+            has_more: true,
+            total: None,
+        }
+    }
+}
+
+/// Response metadata.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResponseMetadata {
+    /// Request ID for debugging.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// Timestamp of the response.
+    pub timestamp: String,
+    /// Whether the response was from cache.
+    pub cached: bool,
+    /// Cache TTL remaining (seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_ttl_remaining: Option<u64>,
+}
+
+impl ResponseMetadata {
+    /// Create metadata for a fresh (non-cached) response.
+    pub fn fresh(request_id: Option<String>) -> Self {
+        Self {
+            request_id,
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            cached: false,
+            cache_ttl_remaining: None,
+        }
+    }
+
+    /// Create metadata for a cached response.
+    pub fn cached(ttl_remaining: u64) -> Self {
+        Self {
+            request_id: None,
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            cached: true,
+            cache_ttl_remaining: Some(ttl_remaining),
+        }
+    }
+}
+
+/// Create an output formatter for the given format.
+pub fn create_formatter(format: OutputFormat) -> Formatter {
+    Formatter::from_format(format)
+}
+
+/// Format JSON value as a simple table string.
+fn format_as_table(value: &serde_json::Value) -> String {
+    use comfy_table::{presets::UTF8_FULL, Cell, ContentArrangement, Table};
+
+    let mut table = Table::new();
+    table
+        .load_preset(UTF8_FULL)
+        .set_content_arrangement(ContentArrangement::Dynamic);
+
+    match value {
+        serde_json::Value::Array(arr) => {
+            if let Some(serde_json::Value::Object(first)) = arr.first() {
+                let headers: Vec<Cell> = first.keys().map(|k| Cell::new(k)).collect();
+                table.set_header(headers);
+
+                for item in arr {
+                    if let serde_json::Value::Object(row_obj) = item {
+                        let row: Vec<Cell> = first
+                            .keys()
+                            .map(|k| {
+                                let val = row_obj.get(k).unwrap_or(&serde_json::Value::Null);
+                                Cell::new(format_json_value(val))
+                            })
+                            .collect();
+                        table.add_row(row);
+                    }
+                }
+            }
+        }
+        serde_json::Value::Object(obj) => {
+            table.set_header(vec![Cell::new("Property"), Cell::new("Value")]);
+            for (key, val) in obj {
+                table.add_row(vec![Cell::new(key), Cell::new(format_json_value(val))]);
+            }
+        }
+        _ => {
+            table.add_row(vec![Cell::new(format_json_value(value))]);
+        }
+    }
+
+    table.to_string()
+}
+
+/// Format JSON value as CSV.
+fn format_as_csv(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Array(arr) => {
+            if arr.is_empty() {
+                return String::new();
+            }
+
+            let mut lines = Vec::new();
+
+            if let Some(serde_json::Value::Object(first)) = arr.first() {
+                let headers: Vec<String> = first.keys().cloned().collect();
+                lines.push(headers.join(","));
+
+                for item in arr {
+                    if let serde_json::Value::Object(obj) = item {
+                        let row: Vec<String> = first
+                            .keys()
+                            .map(|k| {
+                                let val = obj.get(k).unwrap_or(&serde_json::Value::Null);
+                                escape_csv(format_json_value(val))
+                            })
+                            .collect();
+                        lines.push(row.join(","));
+                    }
+                }
+            }
+
+            lines.join("\n")
+        }
+        serde_json::Value::Object(obj) => {
+            let headers: Vec<String> = obj.keys().cloned().collect();
+            let values: Vec<String> = obj
+                .values()
+                .map(|v| escape_csv(format_json_value(v)))
+                .collect();
+
+            format!("{}\n{}", headers.join(","), values.join(","))
+        }
+        _ => format_json_value(value),
+    }
+}
+
+/// Format a JSON value as a string.
+fn format_json_value(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Array(arr) => {
+            let items: Vec<String> = arr.iter().map(format_json_value).collect();
+            format!("[{}]", items.join(", "))
+        }
+        serde_json::Value::Object(obj) => {
+            if obj.is_empty() {
+                "{}".to_string()
+            } else {
+                format!("{{...{} keys}}", obj.len())
+            }
+        }
+    }
+}
+
+/// Escape a value for CSV output.
+fn escape_csv(value: String) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value
+    }
+}

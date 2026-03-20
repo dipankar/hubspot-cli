@@ -1,0 +1,9 @@
+/target
+memista.*
+*.usearch
+.vscode
+*.env
+~/
+
+# Grit data (development artifacts)
+.grit/
