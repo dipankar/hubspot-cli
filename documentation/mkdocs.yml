@@ -1,0 +1,114 @@
+site_name: HubSpot CLI Documentation
+site_description: LLM-agent-focused CLI for HubSpot API with JSON-first structured output
+site_url: https://yourusername.github.io/hubspot-cli/
+repo_url: https://github.com/yourusername/hubspot-cli
+repo_name: hubspot-cli
+edit_uri: edit/main/documentation/docs/
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: deep orange
+      accent: orange
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: deep orange
+      accent: orange
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.expand
+    - navigation.path
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+  icon:
+    repo: fontawesome/brands/github
+
+plugins:
+  - search:
+      lang: en
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting Started:
+    - getting-started/index.md
+    - Installation: getting-started/installation.md
+    - Quick Start: getting-started/quick-start.md
+    - Authentication: getting-started/authentication.md
+  - Configuration:
+    - configuration/index.md
+    - Config File: configuration/config-file.md
+    - Profiles: configuration/profiles.md
+    - Environment Variables: configuration/environment.md
+    - Caching: configuration/caching.md
+  - Commands:
+    - commands/index.md
+    - Auth: commands/auth.md
+    - CRM:
+      - commands/crm/index.md
+      - Contacts: commands/crm/contacts.md
+      - Companies: commands/crm/companies.md
+      - Deals: commands/crm/deals.md
+      - Properties: commands/crm/properties.md
+      - Associations: commands/crm/associations.md
+    - Discover: commands/discover.md
+    - Config: commands/config.md
+  - LLM Integration:
+    - llm-integration/index.md
+    - JSON Output: llm-integration/json-output.md
+    - Error Handling: llm-integration/error-handling.md
+    - Agent Patterns: llm-integration/agent-patterns.md
+  - API Reference:
+    - api-reference/index.md
+    - Response Format: api-reference/response-format.md
+    - Error Codes: api-reference/error-codes.md
+    - Exit Codes: api-reference/exit-codes.md
+    - Pagination: api-reference/pagination.md
+  - Troubleshooting:
+    - troubleshooting/index.md
+    - Common Errors: troubleshooting/common-errors.md
+    - FAQ: troubleshooting/faq.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/yourusername/hubspot-cli
