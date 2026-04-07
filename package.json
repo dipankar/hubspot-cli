@@ -1,0 +1,36 @@
+{
+  "name": "hubspot-cli",
+  "version": "0.2.0",
+  "description": "LLM-native command-line interface for HubSpot CRM API",
+  "license": "MIT",
+  "author": "Dipankar Sarkar <me@dipankar.name>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dipankar/hubspot-cli"
+  },
+  "homepage": "https://github.com/dipankar/hubspot-cli",
+  "keywords": [
+    "hubspot",
+    "cli",
+    "crm",
+    "api",
+    "llm",
+    "ai-agent",
+    "automation"
+  ],
+  "bin": {
+    "hubspot": "bin/hubspot"
+  },
+  "scripts": {
+    "postinstall": "node scripts/npm-install.js"
+  },
+  "files": [
+    "bin/",
+    "scripts/npm-install.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=16"
+  }
+}

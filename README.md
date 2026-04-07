@@ -6,6 +6,7 @@
 
 *The command-line interface designed for LLMs, automation pipelines, and developers who think in JSON.*
 
+[![npm](https://img.shields.io/npm/v/hubspot-cli?style=for-the-badge&logo=npm&color=red)](https://www.npmjs.com/package/hubspot-cli)
 [![Crates.io](https://img.shields.io/crates/v/hubspot-cli?style=for-the-badge&logo=rust&logoColor=white&color=orange)](https://crates.io/crates/hubspot-cli)
 [![Downloads](https://img.shields.io/crates/d/hubspot-cli?style=for-the-badge&color=green)](https://crates.io/crates/hubspot-cli)
 [![CI](https://img.shields.io/github/actions/workflow/status/dipankar/hubspot-cli/ci.yml?branch=main&style=for-the-badge&logo=github&label=CI)](https://github.com/dipankar/hubspot-cli/actions)
@@ -88,6 +89,12 @@ Every command returns structured JSON. Errors include codes like `RATE_LIMIT_EXC
 ### Install
 
 ```bash
+# From npm (recommended — no Rust toolchain needed)
+npm install -g hubspot-cli
+
+# Or run directly with npx
+npx hubspot-cli crm contacts list
+
 # From crates.io
 cargo install hubspot-cli
 
@@ -487,6 +494,6 @@ MIT — see [LICENSE](LICENSE) for details.
 
 **Built for the AI-first era of software development.**
 
-[GitHub](https://github.com/dipankar/hubspot-cli) · [Crates.io](https://crates.io/crates/hubspot-cli) · [HubSpot API Docs](https://developers.hubspot.com/docs/api/overview)
+[GitHub](https://github.com/dipankar/hubspot-cli) · [npm](https://www.npmjs.com/package/hubspot-cli) · [Crates.io](https://crates.io/crates/hubspot-cli) · [HubSpot API Docs](https://developers.hubspot.com/docs/api/overview)
 
 </div>
