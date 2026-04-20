@@ -336,3 +336,202 @@ pub fn list_cached_accounts(settings: &CacheSettings) -> Result<Vec<String>> {
 
     Ok(accounts)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn test_settings(dir: &TempDir) -> CacheSettings {
+        CacheSettings {
+            enabled: true,
+            directory: Some(dir.path().to_path_buf()),
+            metadata_ttl_seconds: 3600,
+            objects_ttl_seconds: 300,
+            search_ttl_seconds: 60,
+            rate_limit_ttl_seconds: 10,
+        }
+    }
+
+    #[test]
+    fn test_cache_key_generation() {
+        let key = CacheManager::key(CacheCategory::Metadata, &["properties", "contacts"]);
+        assert_eq!(key, "meta:properties:contacts");
+
+        let key = CacheManager::key(CacheCategory::Objects, &["contact", "12345"]);
+        assert_eq!(key, "obj:contact:12345");
+
+        let key = CacheManager::key(CacheCategory::Search, &["contacts", "query"]);
+        assert_eq!(key, "search:contacts:query");
+
+        let key = CacheManager::key(CacheCategory::RateLimit, &["daily"]);
+        assert_eq!(key, "rate:daily");
+    }
+
+    #[test]
+    fn test_category_prefix() {
+        assert_eq!(category_prefix(CacheCategory::Metadata), "meta");
+        assert_eq!(category_prefix(CacheCategory::Objects), "obj");
+        assert_eq!(category_prefix(CacheCategory::Search), "search");
+        assert_eq!(category_prefix(CacheCategory::RateLimit), "rate");
+    }
+
+    #[test]
+    fn test_compute_account_id_deterministic() {
+        let id1 = compute_account_id("pat-na1-12345");
+        let id2 = compute_account_id("pat-na1-12345");
+        assert_eq!(id1, id2);
+    }
+
+    #[test]
+    fn test_compute_account_id_unique() {
+        let id1 = compute_account_id("token-a");
+        let id2 = compute_account_id("token-b");
+        assert_ne!(id1, id2);
+    }
+
+    #[test]
+    fn test_compute_account_id_format() {
+        let id = compute_account_id("test-token");
+        // Should be 16 hex characters (8 bytes)
+        assert_eq!(id.len(), 16);
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn test_cached_entry_expiration() {
+        let entry = CachedEntry::new("test data", 1); // 1 second TTL
+        assert!(!entry.is_expired());
+
+        // Create an already-expired entry
+        let expired_entry = CachedEntry {
+            data: "old data",
+            cached_at: 0, // Unix epoch
+            ttl_seconds: 1,
+        };
+        assert!(expired_entry.is_expired());
+    }
+
+    #[test]
+    fn test_cached_entry_ttl_remaining() {
+        let entry = CachedEntry::new("test data", 3600); // 1 hour TTL
+        let remaining = entry.ttl_remaining();
+        // Should be close to 3600, allow some tolerance
+        assert!(remaining > 3590 && remaining <= 3600);
+
+        let expired_entry = CachedEntry {
+            data: "old",
+            cached_at: 0,
+            ttl_seconds: 1,
+        };
+        assert_eq!(expired_entry.ttl_remaining(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_cache_manager_new() {
+        let dir = TempDir::new().unwrap();
+        let settings = test_settings(&dir);
+
+        let cache = CacheManager::new(settings, Some("test-token")).unwrap();
+        assert!(cache.is_enabled());
+        assert!(!cache.account_id().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_cache_manager_anonymous() {
+        let dir = TempDir::new().unwrap();
+        let settings = test_settings(&dir);
+
+        let cache = CacheManager::new(settings, None).unwrap();
+        assert_eq!(cache.account_id(), "anonymous");
+    }
+
+    #[tokio::test]
+    async fn test_cache_set_and_get() {
+        let dir = TempDir::new().unwrap();
+        let settings = test_settings(&dir);
+        let cache = CacheManager::new(settings, Some("test")).unwrap();
+
+        let key = "test:key";
+        let value = serde_json::json!({"foo": "bar"});
+
+        cache.set(key, &value, CacheCategory::Objects).await.unwrap();
+
+        let (retrieved, _ttl): (serde_json::Value, u64) = cache.get(key).await.unwrap();
+        assert_eq!(retrieved, value);
+    }
+
+    #[tokio::test]
+    async fn test_cache_get_nonexistent() {
+        let dir = TempDir::new().unwrap();
+        let settings = test_settings(&dir);
+        let cache = CacheManager::new(settings, Some("test")).unwrap();
+
+        let result: Option<(String, u64)> = cache.get("nonexistent").await;
+        assert!(result.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_cache_disabled() {
+        let dir = TempDir::new().unwrap();
+        let settings = CacheSettings {
+            enabled: false,
+            directory: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        let cache = CacheManager::new(settings, Some("test")).unwrap();
+
+        assert!(!cache.is_enabled());
+
+        // Set should be a no-op
+        cache.set("key", &"value", CacheCategory::Objects).await.unwrap();
+
+        // Get should return None
+        let result: Option<(String, u64)> = cache.get("key").await;
+        assert!(result.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_cache_remove() {
+        let dir = TempDir::new().unwrap();
+        let settings = test_settings(&dir);
+        let cache = CacheManager::new(settings, Some("test")).unwrap();
+
+        let key = "remove:test";
+        cache.set(key, &"data", CacheCategory::Objects).await.unwrap();
+
+        let result: Option<(String, u64)> = cache.get(key).await;
+        assert!(result.is_some());
+
+        cache.remove(key).await.unwrap();
+
+        let result: Option<(String, u64)> = cache.get(key).await;
+        assert!(result.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_cache_clear() {
+        let dir = TempDir::new().unwrap();
+        let settings = test_settings(&dir);
+        let cache = CacheManager::new(settings, Some("test")).unwrap();
+
+        cache.set("key1", &"data1", CacheCategory::Objects).await.unwrap();
+        cache.set("key2", &"data2", CacheCategory::Metadata).await.unwrap();
+
+        cache.clear().await.unwrap();
+
+        let r1: Option<(String, u64)> = cache.get("key1").await;
+        let r2: Option<(String, u64)> = cache.get("key2").await;
+        assert!(r1.is_none());
+        assert!(r2.is_none());
+    }
+
+    #[test]
+    fn test_list_cached_accounts_empty() {
+        let dir = TempDir::new().unwrap();
+        let settings = test_settings(&dir);
+
+        let accounts = list_cached_accounts(&settings).unwrap();
+        assert!(accounts.is_empty());
+    }
+}

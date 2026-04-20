@@ -23,7 +23,7 @@ This downloads, compiles, and installs the latest stable version.
 Clone and build from the repository:
 
 ```bash
-git clone https://github.com/yourusername/hubspot-cli
+git clone https://github.com/dipankar/hubspot-cli
 cd hubspot-cli
 cargo install --path .
 ```
@@ -37,7 +37,7 @@ cargo build --release
 
 ### Pre-built Binaries
 
-Pre-built binaries are available on the [GitHub Releases](https://github.com/yourusername/hubspot-cli/releases) page for:
+Pre-built binaries are available on the [GitHub Releases](https://github.com/dipankar/hubspot-cli/releases) page for:
 
 - Linux (x86_64, aarch64)
 - macOS (x86_64, aarch64)

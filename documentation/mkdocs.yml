@@ -1,7 +1,7 @@
 site_name: HubSpot CLI Documentation
 site_description: LLM-agent-focused CLI for HubSpot API with JSON-first structured output
-site_url: https://yourusername.github.io/hubspot-cli/
-repo_url: https://github.com/yourusername/hubspot-cli
+site_url: https://dipankar.github.io/hubspot-cli/
+repo_url: https://github.com/dipankar/hubspot-cli
 repo_name: hubspot-cli
 edit_uri: edit/main/documentation/docs/
 
@@ -111,4 +111,4 @@ nav:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/yourusername/hubspot-cli
+      link: https://github.com/dipankar/hubspot-cli

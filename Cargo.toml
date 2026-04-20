@@ -1,12 +1,16 @@
 [package]
-name = "hubspot"
-version = "0.1.0"
+name = "hubspot-cli"
+version = "0.2.0"
 edition = "2021"
-description = "LLM-agent-focused CLI for HubSpot API"
+authors = ["Dipankar Sarkar <me@dipankar.name>"]
+description = "LLM-native command-line interface for HubSpot CRM API"
 license = "MIT"
-repository = "https://github.com/yourusername/hubspot-cli"
-keywords = ["hubspot", "cli", "crm", "api"]
-categories = ["command-line-utilities"]
+repository = "https://github.com/dipankar/hubspot-cli"
+homepage = "https://github.com/dipankar/hubspot-cli"
+documentation = "https://github.com/dipankar/hubspot-cli#readme"
+keywords = ["hubspot", "cli", "crm", "api", "llm"]
+categories = ["command-line-utilities", "api-bindings"]
+rust-version = "1.75"
 
 [[bin]]
 name = "hubspot"
@@ -70,6 +74,7 @@ tokio-test = "0.4"
 assert_cmd = "2.0"
 predicates = "3"
 tempfile = "3"
+wiremock = "0.6"
 
 [profile.release]
 lto = true

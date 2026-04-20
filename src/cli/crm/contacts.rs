@@ -502,7 +502,7 @@ pub struct ContactSearchArgs {
     /// Wildcards: "email:*@example.com"
     ///
     /// For complex queries, use --filter-groups instead.
-    #[arg(short, long, help = "Search query")]
+    #[arg(short = 'Q', long, help = "Search query")]
     pub query: Option<String>,
 
     /// Filter groups as JSON for complex queries.

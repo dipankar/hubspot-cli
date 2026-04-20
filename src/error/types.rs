@@ -679,3 +679,295 @@ impl fmt::Display for ErrorResponse {
         write!(f, "{}: {}", self.error.code, self.error.message)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_exit_code_values() {
+        assert_eq!(ExitCode::Success as u8, 0);
+        assert_eq!(ExitCode::GeneralError as u8, 1);
+        assert_eq!(ExitCode::ConfigurationError as u8, 2);
+        assert_eq!(ExitCode::AuthenticationError as u8, 3);
+        assert_eq!(ExitCode::AuthorizationError as u8, 4);
+        assert_eq!(ExitCode::ValidationError as u8, 5);
+        assert_eq!(ExitCode::NotFoundError as u8, 6);
+        assert_eq!(ExitCode::RateLimitError as u8, 7);
+        assert_eq!(ExitCode::ServerError as u8, 8);
+        assert_eq!(ExitCode::NetworkError as u8, 9);
+        assert_eq!(ExitCode::TimeoutError as u8, 10);
+    }
+
+    #[test]
+    fn test_exit_code_from_i32() {
+        let code: i32 = ExitCode::Success.into();
+        assert_eq!(code, 0);
+
+        let code: i32 = ExitCode::RateLimitError.into();
+        assert_eq!(code, 7);
+    }
+
+    #[test]
+    fn test_exit_code_from_config_error() {
+        let error = HubspotError::Config(ConfigError::NotFound {
+            path: "/some/path".to_string(),
+        });
+        let code = ExitCode::from(&error);
+        assert_eq!(code, ExitCode::ConfigurationError);
+    }
+
+    #[test]
+    fn test_exit_code_from_auth_error() {
+        let error = HubspotError::Auth(AuthError::NoCredentials {
+            suggestion: "Set token".to_string(),
+        });
+        let code = ExitCode::from(&error);
+        assert_eq!(code, ExitCode::AuthenticationError);
+
+        let error = HubspotError::Auth(AuthError::InsufficientScope {
+            required_scopes: vec!["crm.objects.contacts.read".to_string()],
+            current_scopes: vec![],
+            suggestion: "Add scopes".to_string(),
+        });
+        let code = ExitCode::from(&error);
+        assert_eq!(code, ExitCode::AuthorizationError);
+    }
+
+    #[test]
+    fn test_exit_code_from_api_error() {
+        let error = HubspotError::Api(ApiError::RateLimitExceeded {
+            retry_after_seconds: Some(60),
+            daily_remaining: Some(100),
+            reset_at: None,
+        });
+        assert_eq!(ExitCode::from(&error), ExitCode::RateLimitError);
+
+        let error = HubspotError::Api(ApiError::NotFound {
+            resource_type: "contact".to_string(),
+            resource_id: "123".to_string(),
+        });
+        assert_eq!(ExitCode::from(&error), ExitCode::NotFoundError);
+
+        let error = HubspotError::Api(ApiError::BadRequest {
+            message: "Invalid".to_string(),
+            field_errors: vec![],
+        });
+        assert_eq!(ExitCode::from(&error), ExitCode::ValidationError);
+
+        let error = HubspotError::Api(ApiError::Timeout { timeout_seconds: 30 });
+        assert_eq!(ExitCode::from(&error), ExitCode::TimeoutError);
+    }
+
+    #[test]
+    fn test_error_response_from_rate_limit() {
+        let error = HubspotError::Api(ApiError::RateLimitExceeded {
+            retry_after_seconds: Some(60),
+            daily_remaining: Some(500),
+            reset_at: Some("2024-01-01T00:00:00Z".to_string()),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert!(!response.success);
+        assert_eq!(response.error.code, "RATE_LIMIT_EXCEEDED");
+        assert_eq!(response.error.category, ErrorCategory::RateLimit);
+        assert_eq!(response.error.http_status, Some(429));
+        assert!(response.error.retry.is_some());
+
+        let retry = response.error.retry.unwrap();
+        assert!(retry.retryable);
+        assert_eq!(retry.retry_after_seconds, Some(60));
+    }
+
+    #[test]
+    fn test_error_response_from_not_found() {
+        let error = HubspotError::Api(ApiError::NotFound {
+            resource_type: "contact".to_string(),
+            resource_id: "12345".to_string(),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "NOT_FOUND");
+        assert_eq!(response.error.category, ErrorCategory::NotFound);
+        assert!(response.error.message.contains("contact"));
+        assert!(response.error.message.contains("12345"));
+    }
+
+    #[test]
+    fn test_error_response_from_auth_no_credentials() {
+        let error = HubspotError::Auth(AuthError::NoCredentials {
+            suggestion: "Set HUBSPOT_ACCESS_TOKEN".to_string(),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "NO_CREDENTIALS");
+        assert_eq!(response.error.category, ErrorCategory::Authentication);
+        assert!(response.error.docs_url.is_some());
+    }
+
+    #[test]
+    fn test_error_response_from_validation() {
+        let error = HubspotError::Validation(ValidationError::InvalidArgument {
+            argument: "email".to_string(),
+            value: "not-an-email".to_string(),
+            message: "Invalid email format".to_string(),
+            suggestion: "Use a valid email address".to_string(),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "INVALID_ARGUMENT");
+        assert_eq!(response.error.category, ErrorCategory::Validation);
+        assert!(response.error.suggestions.iter().any(|s| s.contains("email")));
+    }
+
+    #[test]
+    fn test_error_response_from_bad_request_with_field_errors() {
+        let error = HubspotError::Api(ApiError::BadRequest {
+            message: "Validation failed".to_string(),
+            field_errors: vec![
+                FieldError {
+                    field: "email".to_string(),
+                    message: "Invalid format".to_string(),
+                    code: "INVALID_EMAIL".to_string(),
+                },
+            ],
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "BAD_REQUEST");
+        assert!(response.error.field_errors.is_some());
+        assert_eq!(response.error.field_errors.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_error_response_from_server_error() {
+        let error = HubspotError::Api(ApiError::ServerError {
+            message: "Internal error".to_string(),
+            status_code: 500,
+            correlation_id: Some("abc-123".to_string()),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "SERVER_ERROR");
+        assert_eq!(response.error.http_status, Some(500));
+        assert_eq!(response.error.request_id, Some("abc-123".to_string()));
+        assert!(response.error.retry.unwrap().retryable);
+    }
+
+    #[test]
+    fn test_error_response_from_network_error() {
+        let error = HubspotError::Api(ApiError::NetworkError {
+            message: "Connection refused".to_string(),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "NETWORK_ERROR");
+        assert_eq!(response.error.category, ErrorCategory::NetworkError);
+        assert!(response.error.retry.unwrap().retryable);
+    }
+
+    #[test]
+    fn test_error_response_from_config_not_found() {
+        let error = HubspotError::Config(ConfigError::NotFound {
+            path: "/home/user/.config/hubspot/config.toml".to_string(),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "CONFIG_NOT_FOUND");
+        assert_eq!(response.error.category, ErrorCategory::ConfigurationError);
+    }
+
+    #[test]
+    fn test_error_response_from_profile_not_found() {
+        let error = HubspotError::Config(ConfigError::ProfileNotFound {
+            profile: "production".to_string(),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        assert_eq!(response.error.code, "PROFILE_NOT_FOUND");
+        assert!(response.error.message.contains("production"));
+    }
+
+    #[test]
+    fn test_error_response_display() {
+        let error = HubspotError::Api(ApiError::NotFound {
+            resource_type: "deal".to_string(),
+            resource_id: "999".to_string(),
+        });
+
+        let response = ErrorResponse::from_error(&error);
+        let display = format!("{}", response);
+        assert!(display.contains("NOT_FOUND"));
+    }
+
+    #[test]
+    fn test_error_info_serialization() {
+        let info = ErrorInfo {
+            code: "TEST_ERROR".to_string(),
+            message: "Test message".to_string(),
+            category: ErrorCategory::Validation,
+            http_status: Some(400),
+            request_id: None,
+            suggestions: vec!["Try again".to_string()],
+            docs_url: None,
+            retry: None,
+            field_errors: None,
+        };
+
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(json.contains("TEST_ERROR"));
+        assert!(json.contains("validation"));
+        // Optional None fields should be skipped
+        assert!(!json.contains("request_id"));
+        assert!(!json.contains("docs_url"));
+    }
+
+    #[test]
+    fn test_retry_info() {
+        let retry = RetryInfo {
+            retryable: true,
+            retry_after_seconds: Some(30),
+            max_retries: Some(3),
+        };
+
+        let json = serde_json::to_string(&retry).unwrap();
+        let parsed: RetryInfo = serde_json::from_str(&json).unwrap();
+        assert!(parsed.retryable);
+        assert_eq!(parsed.retry_after_seconds, Some(30));
+        assert_eq!(parsed.max_retries, Some(3));
+    }
+
+    #[test]
+    fn test_field_error() {
+        let error = FieldError {
+            field: "phone".to_string(),
+            message: "Invalid phone number".to_string(),
+            code: "INVALID_PHONE".to_string(),
+        };
+
+        let json = serde_json::to_string(&error).unwrap();
+        let parsed: FieldError = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.field, "phone");
+        assert_eq!(parsed.code, "INVALID_PHONE");
+    }
+
+    #[test]
+    fn test_error_category_serialization() {
+        let categories = [
+            (ErrorCategory::Authentication, "authentication"),
+            (ErrorCategory::Authorization, "authorization"),
+            (ErrorCategory::Validation, "validation"),
+            (ErrorCategory::NotFound, "not_found"),
+            (ErrorCategory::RateLimit, "rate_limit"),
+            (ErrorCategory::ServerError, "server_error"),
+            (ErrorCategory::NetworkError, "network_error"),
+            (ErrorCategory::ConfigurationError, "configuration_error"),
+            (ErrorCategory::CacheError, "cache_error"),
+        ];
+
+        for (category, expected) in categories {
+            let json = serde_json::to_string(&category).unwrap();
+            assert_eq!(json, format!("\"{}\"", expected));
+        }
+    }
+}

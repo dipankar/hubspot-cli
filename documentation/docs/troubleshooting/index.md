@@ -57,7 +57,7 @@ hubspot config path
 If you can't resolve an issue:
 
 1. Check the [error codes reference](../api-reference/error-codes.md)
-2. Search [GitHub Issues](https://github.com/yourusername/hubspot-cli/issues)
+2. Search [GitHub Issues](https://github.com/dipankar/hubspot-cli/issues)
 3. Create a new issue with:
    - Command that failed
    - Full error output (redact tokens)

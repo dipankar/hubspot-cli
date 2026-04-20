@@ -115,5 +115,5 @@ If you're integrating hubspot-cli with an LLM agent, check out the [LLM Integrat
 
 ## Support
 
-- [GitHub Issues](https://github.com/yourusername/hubspot-cli/issues) - Report bugs or request features
+- [GitHub Issues](https://github.com/dipankar/hubspot-cli/issues) - Report bugs or request features
 - [HubSpot API Docs](https://developers.hubspot.com/docs/api/overview) - Official HubSpot API documentation

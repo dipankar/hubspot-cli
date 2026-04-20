@@ -3,9 +3,23 @@
 //! Commands for managing CRM objects: contacts, companies, deals, tickets,
 //! products, quotes, line items, custom objects, associations, and properties.
 
+mod companies;
 mod contacts;
+mod custom_objects;
+mod deals;
+mod line_items;
+mod products;
+mod quotes;
+mod tickets;
 
+pub use companies::*;
 pub use contacts::*;
+pub use custom_objects::*;
+pub use deals::*;
+pub use line_items::*;
+pub use products::*;
+pub use quotes::*;
+pub use tickets::*;
 
 use clap::{Args, Subcommand};
 
@@ -42,7 +56,7 @@ pub enum CrmSubcommand {
     ///   Get company:         hubspot crm companies get 12345
     ///   Create company:      hubspot crm companies create --name "Acme Inc"
     #[command(alias = "company")]
-    Companies(CompaniesCommand),
+    Companies(companies::CompaniesCommand),
 
     /// Deal operations.
     ///
@@ -53,7 +67,7 @@ pub enum CrmSubcommand {
     ///   Get deal:            hubspot crm deals get 12345
     ///   Create deal:         hubspot crm deals create --dealname "New Deal" --amount 1000
     #[command(alias = "deal")]
-    Deals(DealsCommand),
+    Deals(deals::DealsCommand),
 
     /// Ticket operations.
     ///
@@ -63,7 +77,7 @@ pub enum CrmSubcommand {
     ///   List tickets:        hubspot crm tickets list --limit 10
     ///   Get ticket:          hubspot crm tickets get 12345
     #[command(alias = "ticket")]
-    Tickets(TicketsCommand),
+    Tickets(tickets::TicketsCommand),
 
     /// Product operations.
     ///
@@ -73,19 +87,19 @@ pub enum CrmSubcommand {
     ///   List products:       hubspot crm products list
     ///   Create product:      hubspot crm products create --name "Widget" --price 99.99
     #[command(alias = "product")]
-    Products(ProductsCommand),
+    Products(products::ProductsCommand),
 
     /// Quote operations.
     ///
     /// Create, read, update, and manage sales quotes.
     #[command(alias = "quote")]
-    Quotes(QuotesCommand),
+    Quotes(quotes::QuotesCommand),
 
     /// Line item operations.
     ///
     /// Manage line items associated with deals, quotes, and invoices.
     #[command(alias = "line-item")]
-    LineItems(LineItemsCommand),
+    LineItems(line_items::LineItemsCommand),
 
     /// Custom object operations.
     ///
@@ -95,7 +109,7 @@ pub enum CrmSubcommand {
     ///   List types:          hubspot crm custom-objects list-types
     ///   List records:        hubspot crm custom-objects list <type_name>
     #[command(alias = "custom-object")]
-    CustomObjects(CustomObjectsCommand),
+    CustomObjects(custom_objects::CustomObjectsCommand),
 
     /// Association operations.
     ///
@@ -136,56 +150,14 @@ pub enum CrmSubcommand {
     Owners(OwnersCommand),
 }
 
-// Placeholder command structs - these will be expanded with full implementations
-
-/// Companies command group.
-#[derive(Debug, Args)]
-pub struct CompaniesCommand {
-    #[command(subcommand)]
-    pub command: ObjectSubcommand,
-}
-
-/// Deals command group.
-#[derive(Debug, Args)]
-pub struct DealsCommand {
-    #[command(subcommand)]
-    pub command: ObjectSubcommand,
-}
-
-/// Tickets command group.
-#[derive(Debug, Args)]
-pub struct TicketsCommand {
-    #[command(subcommand)]
-    pub command: ObjectSubcommand,
-}
-
-/// Products command group.
-#[derive(Debug, Args)]
-pub struct ProductsCommand {
-    #[command(subcommand)]
-    pub command: ObjectSubcommand,
-}
-
-/// Quotes command group.
-#[derive(Debug, Args)]
-pub struct QuotesCommand {
-    #[command(subcommand)]
-    pub command: ObjectSubcommand,
-}
-
-/// Line Items command group.
-#[derive(Debug, Args)]
-pub struct LineItemsCommand {
-    #[command(subcommand)]
-    pub command: ObjectSubcommand,
-}
-
-/// Custom Objects command group.
-#[derive(Debug, Args)]
-pub struct CustomObjectsCommand {
-    #[command(subcommand)]
-    pub command: CustomObjectSubcommand,
-}
+// Note: Command structs are now defined in their respective modules:
+// - companies::CompaniesCommand
+// - deals::DealsCommand
+// - tickets::TicketsCommand
+// - products::ProductsCommand
+// - quotes::QuotesCommand
+// - line_items::LineItemsCommand
+// - custom_objects::CustomObjectsCommand
 
 /// Associations command group.
 #[derive(Debug, Args)]

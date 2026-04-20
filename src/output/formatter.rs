@@ -337,3 +337,199 @@ fn escape_csv(value: String) -> String {
         value
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_formatter_from_format() {
+        let f = Formatter::from_format(OutputFormat::Json);
+        assert!(matches!(f, Formatter::Json { pretty: false }));
+
+        let f = Formatter::from_format(OutputFormat::JsonPretty);
+        assert!(matches!(f, Formatter::Json { pretty: true }));
+
+        let f = Formatter::from_format(OutputFormat::Table);
+        assert!(matches!(f, Formatter::Table));
+
+        let f = Formatter::from_format(OutputFormat::Csv);
+        assert!(matches!(f, Formatter::Csv));
+    }
+
+    #[test]
+    fn test_format_success_json() {
+        let formatter = Formatter::Json { pretty: false };
+        let data = json!({"name": "test"});
+        let result = formatter.format_success(&data).unwrap();
+
+        let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed["success"], true);
+        assert_eq!(parsed["data"]["name"], "test");
+    }
+
+    #[test]
+    fn test_format_success_json_pretty() {
+        let formatter = Formatter::Json { pretty: true };
+        let data = json!({"name": "test"});
+        let result = formatter.format_success(&data).unwrap();
+
+        // Pretty JSON should contain newlines and indentation
+        assert!(result.contains('\n'));
+        assert!(result.contains("  ")); // indentation
+    }
+
+    #[test]
+    fn test_format_success_table_object() {
+        let formatter = Formatter::Table;
+        let data = json!({"name": "John", "email": "john@example.com"});
+        let result = formatter.format_success(&data).unwrap();
+
+        // Table should contain the property names and values
+        assert!(result.contains("name"));
+        assert!(result.contains("John"));
+        assert!(result.contains("email"));
+    }
+
+    #[test]
+    fn test_format_success_table_array() {
+        let formatter = Formatter::Table;
+        let data = json!([
+            {"id": "1", "name": "Alice"},
+            {"id": "2", "name": "Bob"}
+        ]);
+        let result = formatter.format_success(&data).unwrap();
+
+        assert!(result.contains("id"));
+        assert!(result.contains("name"));
+        assert!(result.contains("Alice"));
+        assert!(result.contains("Bob"));
+    }
+
+    #[test]
+    fn test_format_success_csv_array() {
+        let formatter = Formatter::Csv;
+        let data = json!([
+            {"id": "1", "name": "Alice"},
+            {"id": "2", "name": "Bob"}
+        ]);
+        let result = formatter.format_success(&data).unwrap();
+
+        // CSV should have headers and rows
+        let lines: Vec<&str> = result.lines().collect();
+        assert!(lines.len() >= 2);
+    }
+
+    #[test]
+    fn test_format_success_csv_object() {
+        let formatter = Formatter::Csv;
+        let data = json!({"id": "1", "name": "Test"});
+        let result = formatter.format_success(&data).unwrap();
+
+        // Single object should produce header + 1 row
+        let lines: Vec<&str> = result.lines().collect();
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn test_format_json_value_primitives() {
+        assert_eq!(format_json_value(&json!(null)), "");
+        assert_eq!(format_json_value(&json!(true)), "true");
+        assert_eq!(format_json_value(&json!(false)), "false");
+        assert_eq!(format_json_value(&json!(42)), "42");
+        assert_eq!(format_json_value(&json!(3.14)), "3.14");
+        assert_eq!(format_json_value(&json!("hello")), "hello");
+    }
+
+    #[test]
+    fn test_format_json_value_array() {
+        let result = format_json_value(&json!([1, 2, 3]));
+        assert_eq!(result, "[1, 2, 3]");
+    }
+
+    #[test]
+    fn test_format_json_value_object() {
+        let result = format_json_value(&json!({}));
+        assert_eq!(result, "{}");
+
+        let result = format_json_value(&json!({"a": 1, "b": 2}));
+        assert_eq!(result, "{...2 keys}");
+    }
+
+    #[test]
+    fn test_escape_csv_no_special_chars() {
+        assert_eq!(escape_csv("hello".to_string()), "hello");
+        assert_eq!(escape_csv("test123".to_string()), "test123");
+    }
+
+    #[test]
+    fn test_escape_csv_with_comma() {
+        assert_eq!(escape_csv("hello, world".to_string()), "\"hello, world\"");
+    }
+
+    #[test]
+    fn test_escape_csv_with_quotes() {
+        assert_eq!(escape_csv("say \"hi\"".to_string()), "\"say \"\"hi\"\"\"");
+    }
+
+    #[test]
+    fn test_escape_csv_with_newline() {
+        assert_eq!(escape_csv("line1\nline2".to_string()), "\"line1\nline2\"");
+    }
+
+    #[test]
+    fn test_paging_info_end() {
+        let paging = PagingInfo::end();
+        assert!(!paging.has_more);
+        assert!(paging.next_cursor.is_none());
+        assert!(paging.total.is_none());
+    }
+
+    #[test]
+    fn test_paging_info_next() {
+        let paging = PagingInfo::next("cursor123".to_string());
+        assert!(paging.has_more);
+        assert_eq!(paging.next_cursor.unwrap(), "cursor123");
+    }
+
+    #[test]
+    fn test_success_response_new() {
+        let data = "test";
+        let response = SuccessResponse::new(&data);
+        assert!(response.success);
+        assert!(response.paging.is_none());
+        assert!(response.metadata.is_none());
+    }
+
+    #[test]
+    fn test_success_response_with_paging() {
+        let data = vec![1, 2, 3];
+        let paging = PagingInfo::next("next".to_string());
+        let response = SuccessResponse::with_paging(&data, paging);
+        assert!(response.success);
+        assert!(response.paging.is_some());
+    }
+
+    #[test]
+    fn test_response_metadata_fresh() {
+        let meta = ResponseMetadata::fresh(Some("req-123".to_string()));
+        assert!(!meta.cached);
+        assert_eq!(meta.request_id.unwrap(), "req-123");
+        assert!(meta.cache_ttl_remaining.is_none());
+    }
+
+    #[test]
+    fn test_response_metadata_cached() {
+        let meta = ResponseMetadata::cached(300);
+        assert!(meta.cached);
+        assert_eq!(meta.cache_ttl_remaining.unwrap(), 300);
+        assert!(meta.request_id.is_none());
+    }
+
+    #[test]
+    fn test_create_formatter() {
+        let f = create_formatter(OutputFormat::Json);
+        assert!(matches!(f, Formatter::Json { pretty: false }));
+    }
+}

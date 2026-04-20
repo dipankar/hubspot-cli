@@ -92,3 +92,71 @@ pub fn get_token_from_env() -> Option<String> {
 
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_token_format_valid() {
+        // Valid tokens should be longer than 10 characters
+        assert!(validate_token_format("pat-na1-12345678-1234-1234-1234-123456789012"));
+        assert!(validate_token_format("abcdefghijk")); // 11 chars
+    }
+
+    #[test]
+    fn test_validate_token_format_invalid() {
+        assert!(!validate_token_format("")); // empty
+        assert!(!validate_token_format("short")); // too short
+        assert!(!validate_token_format("1234567890")); // exactly 10, need > 10
+    }
+
+    #[test]
+    fn test_private_token_auth_from_token() {
+        let auth = PrivateTokenAuth::from_token("test-token-12345".to_string());
+        assert!(auth.has_token());
+        assert!(auth.is_configured());
+        assert_eq!(auth.auth_method(), "private_access_token");
+    }
+
+    #[test]
+    fn test_private_token_auth_empty() {
+        let auth = PrivateTokenAuth::empty();
+        assert!(!auth.has_token());
+        assert!(!auth.is_configured());
+    }
+
+    #[test]
+    fn test_masked_token_long() {
+        let auth = PrivateTokenAuth::from_token("pat-na1-12345678".to_string());
+        let masked = auth.masked_token().unwrap();
+        assert_eq!(masked, "pat-...5678");
+    }
+
+    #[test]
+    fn test_masked_token_short() {
+        let auth = PrivateTokenAuth::from_token("short".to_string());
+        let masked = auth.masked_token().unwrap();
+        assert_eq!(masked, "****");
+    }
+
+    #[test]
+    fn test_masked_token_none() {
+        let auth = PrivateTokenAuth::empty();
+        assert!(auth.masked_token().is_none());
+    }
+
+    #[tokio::test]
+    async fn test_get_token_success() {
+        let auth = PrivateTokenAuth::from_token("my-secret-token".to_string());
+        let token = auth.get_token().await.unwrap();
+        assert_eq!(token.expose_secret(), "my-secret-token");
+    }
+
+    #[tokio::test]
+    async fn test_get_token_no_credentials() {
+        let auth = PrivateTokenAuth::empty();
+        let result = auth.get_token().await;
+        assert!(result.is_err());
+    }
+}

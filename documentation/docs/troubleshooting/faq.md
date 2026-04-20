@@ -309,7 +309,7 @@ if not result["success"]:
 
 ### Where can I report issues?
 
-[GitHub Issues](https://github.com/yourusername/hubspot-cli/issues)
+[GitHub Issues](https://github.com/dipankar/hubspot-cli/issues)
 
 ### Where can I find HubSpot API documentation?
 
