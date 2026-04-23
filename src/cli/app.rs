@@ -10,6 +10,8 @@ use super::config_cmd::ConfigCommand;
 use super::crm::CrmCommand;
 use super::discover::DiscoverCommand;
 use super::global::GlobalOptions;
+use super::mcp::McpCommand;
+use super::skill::SkillInstallCommand;
 
 /// HubSpot CLI - LLM-agent focused command-line interface for the HubSpot API.
 ///
@@ -121,4 +123,30 @@ pub enum Command {
     ///   Get a value:          hubspot config get output
     ///   Initialize config:    hubspot config init
     Config(ConfigCommand),
+
+    /// Install Claude Code skills for this CLI.
+    ///
+    /// Writes one SKILL.md per CRM object into ~/.claude/skills (default) or
+    /// ./.claude/skills (with --project). Claude Code auto-loads these skills
+    /// so an agent can drive hubspot-cli without reading the full README.
+    ///
+    /// EXAMPLES:
+    ///   Install user-level:   hubspot skill-install
+    ///   Install in project:   hubspot skill-install --project
+    ///   Preview only:         hubspot skill-install --dry-run
+    ///   Subset:               hubspot skill-install --only contacts,deals
+    #[command(name = "skill-install")]
+    SkillInstall(SkillInstallCommand),
+
+    /// Model Context Protocol (MCP) server operations.
+    ///
+    /// `hubspot mcp serve` runs a JSON-RPC 2.0 MCP server over stdio that
+    /// exposes every CRM command as an MCP tool. `hubspot mcp install`
+    /// registers the server with Claude Desktop or Claude Code.
+    ///
+    /// EXAMPLES:
+    ///   Run server:           hubspot mcp serve
+    ///   Register w/ Desktop:  hubspot mcp install --client claude-desktop
+    ///   Register w/ Code:     hubspot mcp install --client claude-code
+    Mcp(McpCommand),
 }

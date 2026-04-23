@@ -80,7 +80,12 @@ pub struct QuoteListArgs {
     pub after: Option<String>,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Include archived quotes.
@@ -96,7 +101,12 @@ pub struct QuoteGetArgs {
     pub id: String,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 

@@ -383,7 +383,12 @@ pub struct ContactListArgs {
     ///
     /// Default properties: email, firstname, lastname
     /// Example: --properties phone,company,lifecyclestage
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Include archived contacts.
@@ -405,7 +410,12 @@ pub struct ContactGetArgs {
     /// Properties to include in response (comma-separated).
     ///
     /// Default properties: email, firstname, lastname
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 
@@ -415,7 +425,12 @@ pub struct ContactCreateArgs {
     /// Contact email address (required if not using --properties).
     ///
     /// Email must be unique across all contacts.
-    #[arg(short, long, required_unless_present = "properties", help = "Email address")]
+    #[arg(
+        short,
+        long,
+        required_unless_present = "properties",
+        help = "Email address"
+    )]
     pub email: Option<String>,
 
     /// First name.
@@ -519,7 +534,12 @@ pub struct ContactSearchArgs {
     pub filter_groups: Option<String>,
 
     /// Properties to include in results.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Maximum results to return.
@@ -582,7 +602,12 @@ pub struct ContactBatchReadArgs {
     pub ids: Vec<String>,
 
     /// Properties to include.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 

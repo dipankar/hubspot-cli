@@ -9,8 +9,10 @@ mod cache;
 mod cli;
 mod config;
 mod error;
+mod mcp;
 mod models;
 mod output;
+mod skill;
 
 use std::process::ExitCode as StdExitCode;
 use std::sync::Arc;
@@ -36,6 +38,21 @@ async fn main() -> StdExitCode {
     // Parse CLI arguments
     let cli = Cli::parse();
 
+    // `hubspot mcp serve` is special: it must not touch config/auth eagerly,
+    // must not open the API client before a tool is called, and must run to
+    // EOF on stdin. Short-circuit here.
+    if let Command::Mcp(ref mcp_cmd) = cli.command {
+        if let crate::cli::mcp::McpSubcommand::Serve(_) = mcp_cmd.command {
+            return match crate::mcp::serve_stdio() {
+                Ok(()) => StdExitCode::from(ExitCode::Success as u8),
+                Err(e) => {
+                    eprintln!("mcp serve error: {}", e);
+                    StdExitCode::from(ExitCode::GeneralError as u8)
+                }
+            };
+        }
+    }
+
     // Run the CLI and handle errors
     match run(cli).await {
         Ok(()) => StdExitCode::from(ExitCode::Success as u8),
@@ -49,15 +66,17 @@ async fn main() -> StdExitCode {
 }
 
 /// Initialize logging based on environment.
+///
+/// Logs always go to stderr so structured JSON output on stdout stays clean
+/// (critical for the MCP stdio transport).
 fn init_logging() {
     use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
 
     tracing_subscriber::registry()
         .with(filter)
-        .with(fmt::layer().with_target(false))
+        .with(fmt::layer().with_target(false).with_writer(std::io::stderr))
         .init();
 }
 
@@ -99,23 +118,47 @@ async fn run(cli: Cli) -> Result<()> {
     // Dispatch to command handler
     match cli.command {
         Command::Auth(cmd) => handle_auth_command(cmd, auth, &formatter).await,
-        Command::Crm(cmd) => {
-            handle_crm_command(cmd, api_client, &cli.global, &formatter).await
+        Command::Crm(cmd) => handle_crm_command(cmd, api_client, &cli.global, &formatter).await,
+        Command::Discover(cmd) => handle_discover_command(cmd, api_client, &formatter).await,
+        Command::Config(cmd) => handle_config_command(cmd, &settings, profile, &formatter).await,
+        Command::SkillInstall(cmd) => handle_skill_install_command(cmd, &cli.global, &formatter),
+        Command::Mcp(cmd) => handle_mcp_command(cmd, &cli.global, &formatter),
+    }
+}
+
+/// Handle the `skill-install` command.
+fn handle_skill_install_command(
+    cmd: crate::cli::skill::SkillInstallCommand,
+    global: &cli::GlobalOptions,
+    formatter: &Formatter,
+) -> Result<()> {
+    let report = crate::skill::install(&cmd, global.dry_run)?;
+    formatter.print_success(&report)
+}
+
+/// Handle the `mcp` command (the `serve` sub-subcommand is handled earlier in
+/// `main()`; this dispatch only sees `install`).
+fn handle_mcp_command(
+    cmd: crate::cli::mcp::McpCommand,
+    global: &cli::GlobalOptions,
+    formatter: &Formatter,
+) -> Result<()> {
+    use crate::cli::mcp::McpSubcommand;
+    match cmd.command {
+        McpSubcommand::Install(args) => {
+            let outcome = crate::mcp::install_client_config(&args, global.dry_run)?;
+            formatter.print_success(&outcome)
         }
-        Command::Discover(cmd) => {
-            handle_discover_command(cmd, api_client, &formatter).await
-        }
-        Command::Config(cmd) => {
-            handle_config_command(cmd, &settings, profile, &formatter).await
+        McpSubcommand::Serve(_) => {
+            // Already handled in main(); reaching this branch means the
+            // short-circuit logic was bypassed, which shouldn't happen.
+            unreachable!("mcp serve is handled before dispatch");
         }
     }
 }
 
 /// Print help in JSON format.
-fn print_json_help(
-    command: &Command,
-    formatter: &Formatter,
-) -> Result<()> {
+fn print_json_help(command: &Command, formatter: &Formatter) -> Result<()> {
     let help = serde_json::json!({
         "command": format!("{:?}", command),
         "description": "Use --help for detailed help text",
@@ -198,9 +241,7 @@ async fn handle_crm_command(
         CrmSubcommand::Companies(cmd) => {
             handle_companies_command(cmd, api_client, global, formatter).await
         }
-        CrmSubcommand::Deals(cmd) => {
-            handle_deals_command(cmd, api_client, global, formatter).await
-        }
+        CrmSubcommand::Deals(cmd) => handle_deals_command(cmd, api_client, global, formatter).await,
         CrmSubcommand::Tickets(cmd) => {
             handle_tickets_command(cmd, api_client, global, formatter).await
         }
@@ -222,12 +263,8 @@ async fn handle_crm_command(
         CrmSubcommand::Properties(props_cmd) => {
             handle_properties_command(props_cmd, api_client, formatter).await
         }
-        CrmSubcommand::Pipelines(cmd) => {
-            handle_pipelines_command(cmd, api_client, formatter).await
-        }
-        CrmSubcommand::Owners(cmd) => {
-            handle_owners_command(cmd, api_client, formatter).await
-        }
+        CrmSubcommand::Pipelines(cmd) => handle_pipelines_command(cmd, api_client, formatter).await,
+        CrmSubcommand::Owners(cmd) => handle_owners_command(cmd, api_client, formatter).await,
     }
 }
 
@@ -261,9 +298,7 @@ async fn handle_contacts_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -319,8 +354,7 @@ async fn handle_contacts_command(
                 return formatter.print_success(&result);
             }
 
-            let contact: CrmObject =
-                contacts_api.get(&args.id, args.properties).await?;
+            let contact: CrmObject = contacts_api.get(&args.id, args.properties).await?;
             formatter.print_success(&contact)
         }
 
@@ -343,19 +377,16 @@ async fn handle_contacts_command(
             if let Some(props_json) = args.properties {
                 let parsed: serde_json::Map<String, serde_json::Value> =
                     serde_json::from_str(&props_json).map_err(|e| {
-                        HubspotError::Validation(
-                            crate::error::ValidationError::InvalidJson {
-                                message: e.to_string(),
-                                line: None,
-                                column: None,
-                            },
-                        )
+                        HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                            message: e.to_string(),
+                            line: None,
+                            column: None,
+                        })
                     })?;
                 properties = parsed;
             } else {
                 if let Some(email) = args.email {
-                    properties
-                        .insert("email".to_string(), serde_json::Value::String(email));
+                    properties.insert("email".to_string(), serde_json::Value::String(email));
                 }
                 if let Some(firstname) = args.firstname {
                     properties.insert(
@@ -364,20 +395,13 @@ async fn handle_contacts_command(
                     );
                 }
                 if let Some(lastname) = args.lastname {
-                    properties.insert(
-                        "lastname".to_string(),
-                        serde_json::Value::String(lastname),
-                    );
+                    properties.insert("lastname".to_string(), serde_json::Value::String(lastname));
                 }
                 if let Some(phone) = args.phone {
-                    properties
-                        .insert("phone".to_string(), serde_json::Value::String(phone));
+                    properties.insert("phone".to_string(), serde_json::Value::String(phone));
                 }
                 if let Some(company) = args.company {
-                    properties.insert(
-                        "company".to_string(),
-                        serde_json::Value::String(company),
-                    );
+                    properties.insert("company".to_string(), serde_json::Value::String(company));
                 }
             }
 
@@ -407,13 +431,11 @@ async fn handle_contacts_command(
             if let Some(props_json) = args.properties {
                 let parsed: serde_json::Map<String, serde_json::Value> =
                     serde_json::from_str(&props_json).map_err(|e| {
-                        HubspotError::Validation(
-                            crate::error::ValidationError::InvalidJson {
-                                message: e.to_string(),
-                                line: None,
-                                column: None,
-                            },
-                        )
+                        HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                            message: e.to_string(),
+                            line: None,
+                            column: None,
+                        })
                     })?;
                 properties = parsed;
             } else {
@@ -424,20 +446,13 @@ async fn handle_contacts_command(
                     );
                 }
                 if let Some(lastname) = args.lastname {
-                    properties.insert(
-                        "lastname".to_string(),
-                        serde_json::Value::String(lastname),
-                    );
+                    properties.insert("lastname".to_string(), serde_json::Value::String(lastname));
                 }
                 if let Some(phone) = args.phone {
-                    properties
-                        .insert("phone".to_string(), serde_json::Value::String(phone));
+                    properties.insert("phone".to_string(), serde_json::Value::String(phone));
                 }
                 if let Some(company) = args.company {
-                    properties.insert(
-                        "company".to_string(),
-                        serde_json::Value::String(company),
-                    );
+                    properties.insert("company".to_string(), serde_json::Value::String(company));
                 }
             }
 
@@ -477,16 +492,13 @@ async fn handle_contacts_command(
             }
 
             let filter_groups = if let Some(fg_json) = args.filter_groups {
-                let parsed: Vec<FilterGroup> =
-                    serde_json::from_str(&fg_json).map_err(|e| {
-                        HubspotError::Validation(
-                            crate::error::ValidationError::InvalidJson {
-                                message: e.to_string(),
-                                line: None,
-                                column: None,
-                            },
-                        )
-                    })?;
+                let parsed: Vec<FilterGroup> = serde_json::from_str(&fg_json).map_err(|e| {
+                    HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                        message: e.to_string(),
+                        line: None,
+                        column: None,
+                    })
+                })?;
                 Some(parsed)
             } else {
                 None
@@ -582,9 +594,7 @@ async fn handle_companies_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -610,8 +620,7 @@ async fn handle_companies_command(
                 return formatter.print_success(&result);
             }
 
-            let company: CrmObject =
-                companies_api.get(&args.id, args.properties).await?;
+            let company: CrmObject = companies_api.get(&args.id, args.properties).await?;
             formatter.print_success(&company)
         }
 
@@ -675,8 +684,18 @@ async fn handle_companies_command(
         }
 
         CompaniesSubcommand::Search(args) => {
-            handle_search_command::<CrmObject>(&companies_api, args.query, args.filter_groups,
-                args.properties, args.limit, args.after, args.sort, global, formatter).await
+            handle_search_command::<CrmObject>(
+                &companies_api,
+                args.query,
+                args.filter_groups,
+                args.properties,
+                args.limit,
+                args.after,
+                args.sort,
+                global,
+                formatter,
+            )
+            .await
         }
 
         _ => {
@@ -716,9 +735,7 @@ async fn handle_deals_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -806,8 +823,18 @@ async fn handle_deals_command(
         }
 
         DealsSubcommand::Search(args) => {
-            handle_search_command::<CrmObject>(&deals_api, args.query, args.filter_groups,
-                args.properties, args.limit, args.after, args.sort, global, formatter).await
+            handle_search_command::<CrmObject>(
+                &deals_api,
+                args.query,
+                args.filter_groups,
+                args.properties,
+                args.limit,
+                args.after,
+                args.sort,
+                global,
+                formatter,
+            )
+            .await
         }
 
         _ => {
@@ -843,9 +870,7 @@ async fn handle_tickets_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -932,8 +957,18 @@ async fn handle_tickets_command(
         }
 
         TicketsSubcommand::Search(args) => {
-            handle_search_command::<CrmObject>(&tickets_api, args.query, args.filter_groups,
-                args.properties, args.limit, args.after, args.sort, global, formatter).await
+            handle_search_command::<CrmObject>(
+                &tickets_api,
+                args.query,
+                args.filter_groups,
+                args.properties,
+                args.limit,
+                args.after,
+                args.sort,
+                global,
+                formatter,
+            )
+            .await
         }
 
         _ => {
@@ -969,9 +1004,7 @@ async fn handle_products_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -1058,8 +1091,18 @@ async fn handle_products_command(
         }
 
         ProductsSubcommand::Search(args) => {
-            handle_search_command::<CrmObject>(&products_api, args.query, args.filter_groups,
-                args.properties, args.limit, args.after, args.sort, global, formatter).await
+            handle_search_command::<CrmObject>(
+                &products_api,
+                args.query,
+                args.filter_groups,
+                args.properties,
+                args.limit,
+                args.after,
+                args.sort,
+                global,
+                formatter,
+            )
+            .await
         }
 
         _ => {
@@ -1095,9 +1138,7 @@ async fn handle_quotes_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -1209,9 +1250,7 @@ async fn handle_line_items_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -1352,9 +1391,7 @@ async fn handle_custom_objects_command(
                 return formatter.print_success(&result);
             }
 
-            let mut params = ListParams::new()
-                .limit(args.limit)
-                .archived(args.archived);
+            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
 
             if let Some(cursor) = args.after {
                 params = params.after(cursor);
@@ -1470,8 +1507,18 @@ async fn handle_custom_objects_command(
 
         CustomObjectsSubcommand::Search(args) => {
             let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
-            handle_search_command::<CrmObject>(&custom_api, args.query, args.filter_groups,
-                args.properties, args.limit, args.after, args.sort, global, formatter).await
+            handle_search_command::<CrmObject>(
+                &custom_api,
+                args.query,
+                args.filter_groups,
+                args.properties,
+                args.limit,
+                args.after,
+                args.sort,
+                global,
+                formatter,
+            )
+            .await
         }
 
         _ => {
@@ -1497,7 +1544,11 @@ async fn handle_associations_command(
     match cmd.command {
         AssociationSubcommand::List(args) => {
             let response: crate::api::common::ListResponse<serde_json::Value> = assoc_api
-                .list(&args.from_object_type, &args.from_object_id, &args.to_object_type)
+                .list(
+                    &args.from_object_type,
+                    &args.from_object_id,
+                    &args.to_object_type,
+                )
                 .await?;
 
             let result = serde_json::json!({
@@ -1547,9 +1598,10 @@ async fn handle_associations_command(
         }
 
         AssociationSubcommand::Types(args) => {
-            let response: crate::api::common::ListResponse<crate::models::crm::AssociationType> = assoc_api
-                .list_types(&args.from_object_type, &args.to_object_type)
-                .await?;
+            let response: crate::api::common::ListResponse<crate::models::crm::AssociationType> =
+                assoc_api
+                    .list_types(&args.from_object_type, &args.to_object_type)
+                    .await?;
 
             let result = serde_json::json!({
                 "from_object_type": args.from_object_type,
@@ -1586,14 +1638,16 @@ async fn handle_pipelines_command(
         }
 
         PipelineSubcommand::Get(args) => {
-            let pipeline: Pipeline =
-                pipelines_api.get(&args.object_type, &args.pipeline_id).await?;
+            let pipeline: Pipeline = pipelines_api
+                .get(&args.object_type, &args.pipeline_id)
+                .await?;
             formatter.print_success(&pipeline)
         }
 
         PipelineSubcommand::Stages(args) => {
-            let pipeline: Pipeline =
-                pipelines_api.get(&args.object_type, &args.pipeline_id).await?;
+            let pipeline: Pipeline = pipelines_api
+                .get(&args.object_type, &args.pipeline_id)
+                .await?;
 
             let result = serde_json::json!({
                 "pipeline_id": args.pipeline_id,
@@ -1619,8 +1673,13 @@ async fn handle_owners_command(
 
     match cmd.command {
         OwnerSubcommand::List(args) => {
-            let response: crate::api::common::ListResponse<Owner> =
-                owners_api.list(args.email.as_deref(), Some(args.limit), args.after.as_deref()).await?;
+            let response: crate::api::common::ListResponse<Owner> = owners_api
+                .list(
+                    args.email.as_deref(),
+                    Some(args.limit),
+                    args.after.as_deref(),
+                )
+                .await?;
 
             formatter.print_success(&response.results)
         }
@@ -1640,14 +1699,14 @@ fn build_company_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
@@ -1655,22 +1714,37 @@ fn build_company_properties(
         properties.insert("name".to_string(), serde_json::Value::String(name.clone()));
     }
     if let Some(domain) = &args.domain {
-        properties.insert("domain".to_string(), serde_json::Value::String(domain.clone()));
+        properties.insert(
+            "domain".to_string(),
+            serde_json::Value::String(domain.clone()),
+        );
     }
     if let Some(industry) = &args.industry {
-        properties.insert("industry".to_string(), serde_json::Value::String(industry.clone()));
+        properties.insert(
+            "industry".to_string(),
+            serde_json::Value::String(industry.clone()),
+        );
     }
     if let Some(phone) = &args.phone {
-        properties.insert("phone".to_string(), serde_json::Value::String(phone.clone()));
+        properties.insert(
+            "phone".to_string(),
+            serde_json::Value::String(phone.clone()),
+        );
     }
     if let Some(city) = &args.city {
         properties.insert("city".to_string(), serde_json::Value::String(city.clone()));
     }
     if let Some(state) = &args.state {
-        properties.insert("state".to_string(), serde_json::Value::String(state.clone()));
+        properties.insert(
+            "state".to_string(),
+            serde_json::Value::String(state.clone()),
+        );
     }
     if let Some(country) = &args.country {
-        properties.insert("country".to_string(), serde_json::Value::String(country.clone()));
+        properties.insert(
+            "country".to_string(),
+            serde_json::Value::String(country.clone()),
+        );
     }
 
     Ok(properties)
@@ -1682,14 +1756,14 @@ fn build_company_update_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
@@ -1697,13 +1771,22 @@ fn build_company_update_properties(
         properties.insert("name".to_string(), serde_json::Value::String(name.clone()));
     }
     if let Some(domain) = &args.domain {
-        properties.insert("domain".to_string(), serde_json::Value::String(domain.clone()));
+        properties.insert(
+            "domain".to_string(),
+            serde_json::Value::String(domain.clone()),
+        );
     }
     if let Some(industry) = &args.industry {
-        properties.insert("industry".to_string(), serde_json::Value::String(industry.clone()));
+        properties.insert(
+            "industry".to_string(),
+            serde_json::Value::String(industry.clone()),
+        );
     }
     if let Some(phone) = &args.phone {
-        properties.insert("phone".to_string(), serde_json::Value::String(phone.clone()));
+        properties.insert(
+            "phone".to_string(),
+            serde_json::Value::String(phone.clone()),
+        );
     }
 
     Ok(properties)
@@ -1715,34 +1798,52 @@ fn build_deal_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
     if let Some(dealname) = &args.dealname {
-        properties.insert("dealname".to_string(), serde_json::Value::String(dealname.clone()));
+        properties.insert(
+            "dealname".to_string(),
+            serde_json::Value::String(dealname.clone()),
+        );
     }
     if let Some(amount) = &args.amount {
-        properties.insert("amount".to_string(), serde_json::Value::String(amount.clone()));
+        properties.insert(
+            "amount".to_string(),
+            serde_json::Value::String(amount.clone()),
+        );
     }
     if let Some(closedate) = &args.closedate {
-        properties.insert("closedate".to_string(), serde_json::Value::String(closedate.clone()));
+        properties.insert(
+            "closedate".to_string(),
+            serde_json::Value::String(closedate.clone()),
+        );
     }
     if let Some(pipeline) = &args.pipeline {
-        properties.insert("pipeline".to_string(), serde_json::Value::String(pipeline.clone()));
+        properties.insert(
+            "pipeline".to_string(),
+            serde_json::Value::String(pipeline.clone()),
+        );
     }
     if let Some(stage) = &args.stage {
-        properties.insert("dealstage".to_string(), serde_json::Value::String(stage.clone()));
+        properties.insert(
+            "dealstage".to_string(),
+            serde_json::Value::String(stage.clone()),
+        );
     }
     if let Some(owner) = &args.owner {
-        properties.insert("hubspot_owner_id".to_string(), serde_json::Value::String(owner.clone()));
+        properties.insert(
+            "hubspot_owner_id".to_string(),
+            serde_json::Value::String(owner.clone()),
+        );
     }
 
     Ok(properties)
@@ -1754,31 +1855,46 @@ fn build_deal_update_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
     if let Some(dealname) = &args.dealname {
-        properties.insert("dealname".to_string(), serde_json::Value::String(dealname.clone()));
+        properties.insert(
+            "dealname".to_string(),
+            serde_json::Value::String(dealname.clone()),
+        );
     }
     if let Some(amount) = &args.amount {
-        properties.insert("amount".to_string(), serde_json::Value::String(amount.clone()));
+        properties.insert(
+            "amount".to_string(),
+            serde_json::Value::String(amount.clone()),
+        );
     }
     if let Some(closedate) = &args.closedate {
-        properties.insert("closedate".to_string(), serde_json::Value::String(closedate.clone()));
+        properties.insert(
+            "closedate".to_string(),
+            serde_json::Value::String(closedate.clone()),
+        );
     }
     if let Some(pipeline) = &args.pipeline {
-        properties.insert("pipeline".to_string(), serde_json::Value::String(pipeline.clone()));
+        properties.insert(
+            "pipeline".to_string(),
+            serde_json::Value::String(pipeline.clone()),
+        );
     }
     if let Some(stage) = &args.stage {
-        properties.insert("dealstage".to_string(), serde_json::Value::String(stage.clone()));
+        properties.insert(
+            "dealstage".to_string(),
+            serde_json::Value::String(stage.clone()),
+        );
     }
 
     Ok(properties)
@@ -1790,37 +1906,58 @@ fn build_ticket_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
     if let Some(subject) = &args.subject {
-        properties.insert("subject".to_string(), serde_json::Value::String(subject.clone()));
+        properties.insert(
+            "subject".to_string(),
+            serde_json::Value::String(subject.clone()),
+        );
     }
     if let Some(content) = &args.content {
-        properties.insert("content".to_string(), serde_json::Value::String(content.clone()));
+        properties.insert(
+            "content".to_string(),
+            serde_json::Value::String(content.clone()),
+        );
     }
     if let Some(priority) = &args.priority {
-        properties.insert("hs_ticket_priority".to_string(), serde_json::Value::String(priority.clone()));
+        properties.insert(
+            "hs_ticket_priority".to_string(),
+            serde_json::Value::String(priority.clone()),
+        );
     }
     if let Some(pipeline) = &args.pipeline {
-        properties.insert("hs_pipeline".to_string(), serde_json::Value::String(pipeline.clone()));
+        properties.insert(
+            "hs_pipeline".to_string(),
+            serde_json::Value::String(pipeline.clone()),
+        );
     }
     if let Some(stage) = &args.stage {
-        properties.insert("hs_pipeline_stage".to_string(), serde_json::Value::String(stage.clone()));
+        properties.insert(
+            "hs_pipeline_stage".to_string(),
+            serde_json::Value::String(stage.clone()),
+        );
     }
     if let Some(category) = &args.category {
-        properties.insert("hs_ticket_category".to_string(), serde_json::Value::String(category.clone()));
+        properties.insert(
+            "hs_ticket_category".to_string(),
+            serde_json::Value::String(category.clone()),
+        );
     }
     if let Some(owner) = &args.owner {
-        properties.insert("hubspot_owner_id".to_string(), serde_json::Value::String(owner.clone()));
+        properties.insert(
+            "hubspot_owner_id".to_string(),
+            serde_json::Value::String(owner.clone()),
+        );
     }
 
     Ok(properties)
@@ -1832,28 +1969,40 @@ fn build_ticket_update_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
     if let Some(subject) = &args.subject {
-        properties.insert("subject".to_string(), serde_json::Value::String(subject.clone()));
+        properties.insert(
+            "subject".to_string(),
+            serde_json::Value::String(subject.clone()),
+        );
     }
     if let Some(content) = &args.content {
-        properties.insert("content".to_string(), serde_json::Value::String(content.clone()));
+        properties.insert(
+            "content".to_string(),
+            serde_json::Value::String(content.clone()),
+        );
     }
     if let Some(priority) = &args.priority {
-        properties.insert("hs_ticket_priority".to_string(), serde_json::Value::String(priority.clone()));
+        properties.insert(
+            "hs_ticket_priority".to_string(),
+            serde_json::Value::String(priority.clone()),
+        );
     }
     if let Some(stage) = &args.stage {
-        properties.insert("hs_pipeline_stage".to_string(), serde_json::Value::String(stage.clone()));
+        properties.insert(
+            "hs_pipeline_stage".to_string(),
+            serde_json::Value::String(stage.clone()),
+        );
     }
 
     Ok(properties)
@@ -1865,14 +2014,14 @@ fn build_product_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
@@ -1880,19 +2029,31 @@ fn build_product_properties(
         properties.insert("name".to_string(), serde_json::Value::String(name.clone()));
     }
     if let Some(description) = &args.description {
-        properties.insert("description".to_string(), serde_json::Value::String(description.clone()));
+        properties.insert(
+            "description".to_string(),
+            serde_json::Value::String(description.clone()),
+        );
     }
     if let Some(price) = &args.price {
-        properties.insert("price".to_string(), serde_json::Value::String(price.clone()));
+        properties.insert(
+            "price".to_string(),
+            serde_json::Value::String(price.clone()),
+        );
     }
     if let Some(sku) = &args.sku {
         properties.insert("hs_sku".to_string(), serde_json::Value::String(sku.clone()));
     }
     if let Some(cost) = &args.cost {
-        properties.insert("hs_cost_of_goods_sold".to_string(), serde_json::Value::String(cost.clone()));
+        properties.insert(
+            "hs_cost_of_goods_sold".to_string(),
+            serde_json::Value::String(cost.clone()),
+        );
     }
     if let Some(billing_period) = &args.billing_period {
-        properties.insert("hs_recurring_billing_period".to_string(), serde_json::Value::String(billing_period.clone()));
+        properties.insert(
+            "hs_recurring_billing_period".to_string(),
+            serde_json::Value::String(billing_period.clone()),
+        );
     }
 
     Ok(properties)
@@ -1904,14 +2065,14 @@ fn build_product_update_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
@@ -1919,10 +2080,16 @@ fn build_product_update_properties(
         properties.insert("name".to_string(), serde_json::Value::String(name.clone()));
     }
     if let Some(description) = &args.description {
-        properties.insert("description".to_string(), serde_json::Value::String(description.clone()));
+        properties.insert(
+            "description".to_string(),
+            serde_json::Value::String(description.clone()),
+        );
     }
     if let Some(price) = &args.price {
-        properties.insert("price".to_string(), serde_json::Value::String(price.clone()));
+        properties.insert(
+            "price".to_string(),
+            serde_json::Value::String(price.clone()),
+        );
     }
     if let Some(sku) = &args.sku {
         properties.insert("hs_sku".to_string(), serde_json::Value::String(sku.clone()));
@@ -1937,22 +2104,28 @@ fn build_quote_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
     if let Some(title) = &args.title {
-        properties.insert("hs_title".to_string(), serde_json::Value::String(title.clone()));
+        properties.insert(
+            "hs_title".to_string(),
+            serde_json::Value::String(title.clone()),
+        );
     }
     if let Some(expiration_date) = &args.expiration_date {
-        properties.insert("hs_expiration_date".to_string(), serde_json::Value::String(expiration_date.clone()));
+        properties.insert(
+            "hs_expiration_date".to_string(),
+            serde_json::Value::String(expiration_date.clone()),
+        );
     }
 
     Ok(properties)
@@ -1964,22 +2137,28 @@ fn build_quote_update_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
     if let Some(title) = &args.title {
-        properties.insert("hs_title".to_string(), serde_json::Value::String(title.clone()));
+        properties.insert(
+            "hs_title".to_string(),
+            serde_json::Value::String(title.clone()),
+        );
     }
     if let Some(status) = &args.status {
-        properties.insert("hs_status".to_string(), serde_json::Value::String(status.clone()));
+        properties.insert(
+            "hs_status".to_string(),
+            serde_json::Value::String(status.clone()),
+        );
     }
 
     Ok(properties)
@@ -1991,14 +2170,14 @@ fn build_line_item_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
@@ -2006,17 +2185,32 @@ fn build_line_item_properties(
         properties.insert("name".to_string(), serde_json::Value::String(name.clone()));
     }
     if let Some(product_id) = &args.product_id {
-        properties.insert("hs_product_id".to_string(), serde_json::Value::String(product_id.clone()));
+        properties.insert(
+            "hs_product_id".to_string(),
+            serde_json::Value::String(product_id.clone()),
+        );
     }
-    properties.insert("quantity".to_string(), serde_json::Value::String(args.quantity.clone()));
+    properties.insert(
+        "quantity".to_string(),
+        serde_json::Value::String(args.quantity.clone()),
+    );
     if let Some(price) = &args.price {
-        properties.insert("price".to_string(), serde_json::Value::String(price.clone()));
+        properties.insert(
+            "price".to_string(),
+            serde_json::Value::String(price.clone()),
+        );
     }
     if let Some(description) = &args.description {
-        properties.insert("description".to_string(), serde_json::Value::String(description.clone()));
+        properties.insert(
+            "description".to_string(),
+            serde_json::Value::String(description.clone()),
+        );
     }
     if let Some(discount) = &args.discount {
-        properties.insert("hs_discount_percentage".to_string(), serde_json::Value::String(discount.clone()));
+        properties.insert(
+            "hs_discount_percentage".to_string(),
+            serde_json::Value::String(discount.clone()),
+        );
     }
 
     Ok(properties)
@@ -2028,14 +2222,14 @@ fn build_line_item_update_properties(
     let mut properties = serde_json::Map::new();
 
     if let Some(props_json) = &args.properties {
-        let parsed: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(props_json).map_err(|e| {
-                HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                    message: e.to_string(),
-                    line: None,
-                    column: None,
-                })
-            })?;
+        let parsed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(props_json)
+            .map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidJson {
+                message: e.to_string(),
+                line: None,
+                column: None,
+            })
+        })?;
         return Ok(parsed);
     }
 
@@ -2043,13 +2237,22 @@ fn build_line_item_update_properties(
         properties.insert("name".to_string(), serde_json::Value::String(name.clone()));
     }
     if let Some(quantity) = &args.quantity {
-        properties.insert("quantity".to_string(), serde_json::Value::String(quantity.clone()));
+        properties.insert(
+            "quantity".to_string(),
+            serde_json::Value::String(quantity.clone()),
+        );
     }
     if let Some(price) = &args.price {
-        properties.insert("price".to_string(), serde_json::Value::String(price.clone()));
+        properties.insert(
+            "price".to_string(),
+            serde_json::Value::String(price.clone()),
+        );
     }
     if let Some(discount) = &args.discount {
-        properties.insert("hs_discount_percentage".to_string(), serde_json::Value::String(discount.clone()));
+        properties.insert(
+            "hs_discount_percentage".to_string(),
+            serde_json::Value::String(discount.clone()),
+        );
     }
 
     Ok(properties)
@@ -2198,8 +2401,9 @@ async fn handle_properties_command(
             formatter.print_success(&response.results)
         }
         PropertySubcommand::Get(args) => {
-            let property: Property =
-                props_api.get(&args.object_type, &args.property_name).await?;
+            let property: Property = props_api
+                .get(&args.object_type, &args.property_name)
+                .await?;
             formatter.print_success(&property)
         }
         _ => {

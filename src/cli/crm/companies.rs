@@ -195,7 +195,12 @@ pub struct CompanyListArgs {
     /// Properties to include in response (comma-separated).
     ///
     /// Default properties: name, domain, industry
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Include archived companies.
@@ -211,7 +216,12 @@ pub struct CompanyGetArgs {
     pub id: String,
 
     /// Properties to include in response (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 
@@ -219,7 +229,12 @@ pub struct CompanyGetArgs {
 #[derive(Debug, Args)]
 pub struct CompanyCreateArgs {
     /// Company name (required if not using --properties).
-    #[arg(short, long, required_unless_present = "properties", help = "Company name")]
+    #[arg(
+        short,
+        long,
+        required_unless_present = "properties",
+        help = "Company name"
+    )]
     pub name: Option<String>,
 
     /// Company domain/website.
@@ -307,7 +322,12 @@ pub struct CompanySearchArgs {
     pub filter_groups: Option<String>,
 
     /// Properties to include in results.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Maximum results to return.
@@ -347,7 +367,12 @@ pub struct CompanyBatchReadArgs {
     pub ids: Vec<String>,
 
     /// Properties to include.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 

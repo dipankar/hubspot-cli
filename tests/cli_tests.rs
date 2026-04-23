@@ -187,34 +187,22 @@ fn test_profile_option() {
 
 #[test]
 fn test_verbose_flag() {
-    hubspot()
-        .args(["--verbose", "--help"])
-        .assert()
-        .success();
+    hubspot().args(["--verbose", "--help"]).assert().success();
 }
 
 #[test]
 fn test_quiet_flag() {
-    hubspot()
-        .args(["--quiet", "--help"])
-        .assert()
-        .success();
+    hubspot().args(["--quiet", "--help"]).assert().success();
 }
 
 #[test]
 fn test_no_cache_flag() {
-    hubspot()
-        .args(["--no-cache", "--help"])
-        .assert()
-        .success();
+    hubspot().args(["--no-cache", "--help"]).assert().success();
 }
 
 #[test]
 fn test_dry_run_flag() {
-    hubspot()
-        .args(["--dry-run", "--help"])
-        .assert()
-        .success();
+    hubspot().args(["--dry-run", "--help"]).assert().success();
 }
 
 #[test]

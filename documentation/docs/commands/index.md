@@ -50,6 +50,26 @@ hubspot config init        # Initialize config file
 hubspot config clear-cache # Clear cache
 ```
 
+### [skill-install](skill-install.md)
+
+Install Claude Code skills that describe how to use this CLI.
+
+```bash
+hubspot skill-install            # Install to ~/.claude/skills
+hubspot skill-install --project  # Install to ./.claude/skills
+hubspot skill-install --dry-run  # Preview
+```
+
+### [mcp](mcp.md)
+
+Model Context Protocol server — expose every CRM command as an MCP tool.
+
+```bash
+hubspot mcp serve                          # Run stdio server (called by MCP client)
+hubspot mcp install --client claude-desktop # Register with Claude Desktop
+hubspot mcp install --client claude-code    # Register with Claude Code
+```
+
 ## Global Options
 
 These options apply to all commands:

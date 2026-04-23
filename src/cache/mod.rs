@@ -99,10 +99,7 @@ impl CacheManager {
     /// If `account_identifier` is None, uses "anonymous" which means
     /// the cache won't be account-isolated (useful for unauthenticated operations).
     pub fn new(settings: CacheSettings, account_identifier: Option<&str>) -> Result<Self> {
-        let base_cache_dir = settings
-            .directory
-            .clone()
-            .unwrap_or_else(default_cache_dir);
+        let base_cache_dir = settings.directory.clone().unwrap_or_else(default_cache_dir);
 
         // Compute account ID from the identifier
         let account_id = match account_identifier {
@@ -204,13 +201,11 @@ impl CacheManager {
 
     /// Remove a value from the cache.
     pub async fn remove(&self, key: &str) -> Result<()> {
-        cacache::remove(&self.cache_dir, key)
-            .await
-            .map_err(|e| {
-                HubspotError::Cache(CacheError::WriteError {
-                    message: e.to_string(),
-                })
-            })?;
+        cacache::remove(&self.cache_dir, key).await.map_err(|e| {
+            HubspotError::Cache(CacheError::WriteError {
+                message: e.to_string(),
+            })
+        })?;
         Ok(())
     }
 
@@ -292,10 +287,7 @@ fn compute_account_id(identifier: &str) -> String {
 
 /// Clear all cached data for all accounts.
 pub fn clear_all_accounts(settings: &CacheSettings) -> Result<()> {
-    let base_dir = settings
-        .directory
-        .clone()
-        .unwrap_or_else(default_cache_dir);
+    let base_dir = settings.directory.clone().unwrap_or_else(default_cache_dir);
 
     if base_dir.exists() {
         std::fs::remove_dir_all(&base_dir).map_err(|e| {
@@ -310,10 +302,7 @@ pub fn clear_all_accounts(settings: &CacheSettings) -> Result<()> {
 
 /// List all account IDs that have cached data.
 pub fn list_cached_accounts(settings: &CacheSettings) -> Result<Vec<String>> {
-    let base_dir = settings
-        .directory
-        .clone()
-        .unwrap_or_else(default_cache_dir);
+    let base_dir = settings.directory.clone().unwrap_or_else(default_cache_dir);
 
     if !base_dir.exists() {
         return Ok(Vec::new());
@@ -455,7 +444,10 @@ mod tests {
         let key = "test:key";
         let value = serde_json::json!({"foo": "bar"});
 
-        cache.set(key, &value, CacheCategory::Objects).await.unwrap();
+        cache
+            .set(key, &value, CacheCategory::Objects)
+            .await
+            .unwrap();
 
         let (retrieved, _ttl): (serde_json::Value, u64) = cache.get(key).await.unwrap();
         assert_eq!(retrieved, value);
@@ -484,7 +476,10 @@ mod tests {
         assert!(!cache.is_enabled());
 
         // Set should be a no-op
-        cache.set("key", &"value", CacheCategory::Objects).await.unwrap();
+        cache
+            .set("key", &"value", CacheCategory::Objects)
+            .await
+            .unwrap();
 
         // Get should return None
         let result: Option<(String, u64)> = cache.get("key").await;
@@ -498,7 +493,10 @@ mod tests {
         let cache = CacheManager::new(settings, Some("test")).unwrap();
 
         let key = "remove:test";
-        cache.set(key, &"data", CacheCategory::Objects).await.unwrap();
+        cache
+            .set(key, &"data", CacheCategory::Objects)
+            .await
+            .unwrap();
 
         let result: Option<(String, u64)> = cache.get(key).await;
         assert!(result.is_some());
@@ -515,8 +513,14 @@ mod tests {
         let settings = test_settings(&dir);
         let cache = CacheManager::new(settings, Some("test")).unwrap();
 
-        cache.set("key1", &"data1", CacheCategory::Objects).await.unwrap();
-        cache.set("key2", &"data2", CacheCategory::Metadata).await.unwrap();
+        cache
+            .set("key1", &"data1", CacheCategory::Objects)
+            .await
+            .unwrap();
+        cache
+            .set("key2", &"data2", CacheCategory::Metadata)
+            .await
+            .unwrap();
 
         cache.clear().await.unwrap();
 

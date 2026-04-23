@@ -91,7 +91,12 @@ pub struct LineItemListArgs {
     pub after: Option<String>,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Include archived line items.
@@ -107,7 +112,12 @@ pub struct LineItemGetArgs {
     pub id: String,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 
@@ -143,7 +153,11 @@ pub struct LineItemCreateArgs {
     pub properties: Option<String>,
 
     /// Associate with objects (format: type:id). Required for line items.
-    #[arg(long, value_name = "TYPE:ID", help = "Associate with deal/quote (required)")]
+    #[arg(
+        long,
+        value_name = "TYPE:ID",
+        help = "Associate with deal/quote (required)"
+    )]
     pub associate: Option<Vec<String>>,
 }
 
@@ -211,6 +225,11 @@ pub struct LineItemBatchReadArgs {
     pub ids: Vec<String>,
 
     /// Properties to include.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }

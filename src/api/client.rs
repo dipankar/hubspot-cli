@@ -30,7 +30,11 @@ pub struct ApiClient {
     auth: Arc<dyn AuthProvider>,
     cache: Arc<CacheManager>,
     settings: ApiSettings,
-    rate_limiter: RateLimiter<governor::state::NotKeyed, governor::state::InMemoryState, governor::clock::DefaultClock>,
+    rate_limiter: RateLimiter<
+        governor::state::NotKeyed,
+        governor::state::InMemoryState,
+        governor::clock::DefaultClock,
+    >,
     rate_limit_info: Arc<RwLock<RateLimitInfo>>,
 }
 
@@ -99,11 +103,7 @@ impl ApiClient {
     }
 
     /// Make a POST request with JSON body.
-    pub async fn post<T: DeserializeOwned, B: Serialize>(
-        &self,
-        path: &str,
-        body: &B,
-    ) -> Result<T> {
+    pub async fn post<T: DeserializeOwned, B: Serialize>(&self, path: &str, body: &B) -> Result<T> {
         self.request(reqwest::Method::POST, path, Some(body)).await
     }
 
@@ -169,7 +169,10 @@ impl ApiClient {
                 request = request.json(b);
             }
 
-            let response = request.send().await.map_err(|e| self.handle_request_error(e))?;
+            let response = request
+                .send()
+                .await
+                .map_err(|e| self.handle_request_error(e))?;
 
             // Update rate limit info from headers
             self.update_rate_limit_info(&response).await;

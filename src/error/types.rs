@@ -160,7 +160,10 @@ pub enum ValidationError {
     },
 
     #[error("Missing required argument: {argument}")]
-    MissingArgument { argument: String, suggestion: String },
+    MissingArgument {
+        argument: String,
+        suggestion: String,
+    },
 
     #[error("Invalid JSON: {message}")]
     InvalidJson {
@@ -307,7 +310,10 @@ impl ErrorResponse {
                 retry: None,
                 field_errors: None,
             },
-            ConfigError::Invalid { message, suggestion } => ErrorInfo {
+            ConfigError::Invalid {
+                message,
+                suggestion,
+            } => ErrorInfo {
                 code: "CONFIG_INVALID".to_string(),
                 message: message.clone(),
                 category: ErrorCategory::ConfigurationError,
@@ -363,9 +369,7 @@ impl ErrorResponse {
                     "Create a private access token at https://app.hubspot.com/private-apps/"
                         .to_string(),
                 ],
-                docs_url: Some(
-                    "https://developers.hubspot.com/docs/api/private-apps".to_string(),
-                ),
+                docs_url: Some("https://developers.hubspot.com/docs/api/private-apps".to_string()),
                 retry: None,
                 field_errors: None,
             },
@@ -380,9 +384,7 @@ impl ErrorResponse {
                     "Generate a new private access token".to_string(),
                     "Run 'hubspot auth status' to check token validity".to_string(),
                 ],
-                docs_url: Some(
-                    "https://developers.hubspot.com/docs/api/private-apps".to_string(),
-                ),
+                docs_url: Some("https://developers.hubspot.com/docs/api/private-apps".to_string()),
                 retry: None,
                 field_errors: None,
             },
@@ -402,9 +404,7 @@ impl ErrorResponse {
                     suggestion.clone(),
                     "Regenerate your access token with the required scopes".to_string(),
                 ],
-                docs_url: Some(
-                    "https://developers.hubspot.com/docs/api/oauth/tokens".to_string(),
-                ),
+                docs_url: Some("https://developers.hubspot.com/docs/api/oauth/tokens".to_string()),
                 retry: None,
                 field_errors: None,
             },
@@ -423,7 +423,9 @@ impl ErrorResponse {
                     suggestions.push(format!("Wait {} seconds before retrying", seconds));
                 }
                 suggestions.push("Use batch operations to reduce API calls".to_string());
-                suggestions.push("Check rate limit status with 'hubspot discover rate-limits'".to_string());
+                suggestions.push(
+                    "Check rate limit status with 'hubspot discover rate-limits'".to_string(),
+                );
                 if let Some(remaining) = daily_remaining {
                     suggestions.push(format!("Daily requests remaining: {}", remaining));
                 }
@@ -492,8 +494,7 @@ impl ErrorResponse {
             } => {
                 let mut suggestions = vec!["Try again in a few minutes".to_string()];
                 if let Some(id) = correlation_id {
-                    suggestions
-                        .push(format!("Reference correlation ID for support: {}", id));
+                    suggestions.push(format!("Reference correlation ID for support: {}", id));
                 }
 
                 ErrorInfo {
@@ -566,10 +567,7 @@ impl ErrorResponse {
                 category: ErrorCategory::Validation,
                 http_status: None,
                 request_id: None,
-                suggestions: vec![
-                    suggestion.clone(),
-                    format!("Provided value: '{}'", value),
-                ],
+                suggestions: vec![suggestion.clone(), format!("Provided value: '{}'", value)],
                 docs_url: None,
                 retry: None,
                 field_errors: None,
@@ -755,7 +753,9 @@ mod tests {
         });
         assert_eq!(ExitCode::from(&error), ExitCode::ValidationError);
 
-        let error = HubspotError::Api(ApiError::Timeout { timeout_seconds: 30 });
+        let error = HubspotError::Api(ApiError::Timeout {
+            timeout_seconds: 30,
+        });
         assert_eq!(ExitCode::from(&error), ExitCode::TimeoutError);
     }
 
@@ -817,20 +817,22 @@ mod tests {
         let response = ErrorResponse::from_error(&error);
         assert_eq!(response.error.code, "INVALID_ARGUMENT");
         assert_eq!(response.error.category, ErrorCategory::Validation);
-        assert!(response.error.suggestions.iter().any(|s| s.contains("email")));
+        assert!(response
+            .error
+            .suggestions
+            .iter()
+            .any(|s| s.contains("email")));
     }
 
     #[test]
     fn test_error_response_from_bad_request_with_field_errors() {
         let error = HubspotError::Api(ApiError::BadRequest {
             message: "Validation failed".to_string(),
-            field_errors: vec![
-                FieldError {
-                    field: "email".to_string(),
-                    message: "Invalid format".to_string(),
-                    code: "INVALID_EMAIL".to_string(),
-                },
-            ],
+            field_errors: vec![FieldError {
+                field: "email".to_string(),
+                message: "Invalid format".to_string(),
+                code: "INVALID_EMAIL".to_string(),
+            }],
         });
 
         let response = ErrorResponse::from_error(&error);

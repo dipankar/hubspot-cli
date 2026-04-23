@@ -77,6 +77,7 @@ Every command returns structured JSON. Errors include codes like `RATE_LIMIT_EXC
 - **Secure** — tokens never logged, account-isolated cache
 - **Scriptable** — consistent exit codes (0-10)
 - **Flexible output** — JSON, pretty JSON, table, CSV
+- **Claude-native** — `skill-install` ships Claude Code skills, `mcp serve` exposes every command over MCP
 
 </td>
 </tr>
@@ -205,6 +206,69 @@ hubspot crm pipelines list deals
 | `6` | Not found | Check ID |
 | `7` | Rate limited | Wait & retry |
 | `8` | Server error | Retry later |
+
+---
+
+## 🧠 Claude-Native: Skills + MCP
+
+`hubspot-cli` ships with two first-class Claude integrations. Pick whichever matches how you work — or use both.
+
+### Claude Code Skills
+
+One command installs eight curated **Claude Code skills**, one per CRM object. Claude auto-discovers them and loads only the relevant skill when the user mentions contacts, deals, tickets, and so on.
+
+```bash
+# Install to ~/.claude/skills (default)
+hubspot skill-install
+
+# Or install into the current project (./.claude/skills), versioned with git
+hubspot skill-install --project
+
+# Preview without writing
+hubspot skill-install --dry-run
+
+# Only install a subset
+hubspot skill-install --only contacts,deals
+```
+
+After installing, open Claude Code in any project and ask:
+
+> "Find the five most recent HubSpot contacts in lifecycle stage customer."
+
+Claude loads `hubspot-contacts`, runs the right `hubspot crm contacts search …` invocation, and parses the JSON envelope. Full details: [documentation/docs/llm-integration/skills.md](documentation/docs/llm-integration/skills.md).
+
+### Model Context Protocol (MCP) Server
+
+`hubspot mcp serve` runs a JSON-RPC 2.0 MCP server on stdio that exposes every CRM operation — contacts, companies, deals, tickets, products, quotes, line items, custom objects, plus associations / pipelines / properties / owners / discover — as MCP tools.
+
+```bash
+# Register the server with Claude Desktop
+hubspot mcp install --client claude-desktop
+
+# Or Claude Code (user-level)
+hubspot mcp install --client claude-code
+
+# Or project-level Claude Code
+hubspot mcp install --client claude-code --project
+```
+
+The `install` command merges a `hubspot` entry into the target client's MCP config; run with `--dry-run` first to preview. After restarting the client, the `hubspot` tools show up next to the client's built-in tools.
+
+Manual Claude Desktop config (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "hubspot": {
+      "command": "hubspot",
+      "args": ["mcp", "serve"],
+      "env": { "HUBSPOT_ACCESS_TOKEN": "pat-na1-…" }
+    }
+  }
+}
+```
+
+Full tool catalog and troubleshooting: [documentation/docs/llm-integration/mcp.md](documentation/docs/llm-integration/mcp.md).
 
 ---
 

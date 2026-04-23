@@ -92,6 +92,8 @@ Parse the `error.code` field and take appropriate action based on error type.
 
 ## Sections
 
+- **[Claude Code Skills](skills.md)** - One-shot install of per-object skill files
+- **[MCP Server](mcp.md)** - Expose every command as an MCP tool
 - **[JSON Output](json-output.md)** - Response format details
 - **[Error Handling](error-handling.md)** - Error codes and recovery
 - **[Agent Patterns](agent-patterns.md)** - Common integration patterns

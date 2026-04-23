@@ -10,7 +10,7 @@ use crate::api::common::{
 };
 use crate::cache::CacheCategory;
 use crate::error::Result;
-use crate::models::crm::{CrmObject, CreateInput, UpdateInput};
+use crate::models::crm::{CreateInput, CrmObject, UpdateInput};
 
 /// Generic CRM object API client.
 pub struct CrmObjectApi {
@@ -217,7 +217,9 @@ impl AssociationsApi {
             serde_json::json!([])
         };
 
-        self.client.post::<serde_json::Value, _>(&path, &body).await?;
+        self.client
+            .post::<serde_json::Value, _>(&path, &body)
+            .await?;
         Ok(())
     }
 

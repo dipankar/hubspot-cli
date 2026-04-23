@@ -96,7 +96,12 @@ pub struct TicketListArgs {
     pub after: Option<String>,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Include archived tickets.
@@ -112,7 +117,12 @@ pub struct TicketGetArgs {
     pub id: String,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 
@@ -120,7 +130,12 @@ pub struct TicketGetArgs {
 #[derive(Debug, Args)]
 pub struct TicketCreateArgs {
     /// Ticket subject (required if not using --properties).
-    #[arg(short, long, required_unless_present = "properties", help = "Ticket subject")]
+    #[arg(
+        short,
+        long,
+        required_unless_present = "properties",
+        help = "Ticket subject"
+    )]
     pub subject: Option<String>,
 
     /// Ticket content/description.
@@ -208,7 +223,12 @@ pub struct TicketSearchArgs {
     pub filter_groups: Option<String>,
 
     /// Properties to include in results.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Maximum results to return.
@@ -248,6 +268,11 @@ pub struct TicketBatchReadArgs {
     pub ids: Vec<String>,
 
     /// Properties to include.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }

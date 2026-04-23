@@ -160,10 +160,10 @@ impl Default for CacheSettings {
         Self {
             enabled: true,
             directory: None,
-            metadata_ttl_seconds: 3600,    // 1 hour
-            objects_ttl_seconds: 300,      // 5 minutes
-            search_ttl_seconds: 60,        // 1 minute
-            rate_limit_ttl_seconds: 60,    // 1 minute
+            metadata_ttl_seconds: 3600, // 1 hour
+            objects_ttl_seconds: 300,   // 5 minutes
+            search_ttl_seconds: 60,     // 1 minute
+            rate_limit_ttl_seconds: 60, // 1 minute
         }
     }
 }
@@ -278,7 +278,10 @@ impl Settings {
 
     /// Get the cache directory, using default if not set.
     pub fn cache_dir(&self) -> PathBuf {
-        self.cache.directory.clone().unwrap_or_else(default_cache_dir)
+        self.cache
+            .directory
+            .clone()
+            .unwrap_or_else(default_cache_dir)
     }
 
     /// Get the config directory.

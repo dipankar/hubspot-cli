@@ -16,7 +16,9 @@ pub struct PrivateTokenAuth {
 impl PrivateTokenAuth {
     /// Create a new provider from profile settings.
     pub fn from_profile(profile: &ProfileSettings) -> Self {
-        let token = profile.get_access_token().map(|t| SecretString::new(t.into()));
+        let token = profile
+            .get_access_token()
+            .map(|t| SecretString::new(t.into()));
         Self { token }
     }
 
@@ -54,7 +56,9 @@ impl PrivateTokenAuth {
 impl AuthProvider for PrivateTokenAuth {
     async fn get_token(&self) -> AuthResult<SecretString> {
         self.token.clone().ok_or_else(|| AuthError::NoCredentials {
-            suggestion: "Set HUBSPOT_ACCESS_TOKEN environment variable or configure a token in your profile".to_string(),
+            suggestion:
+                "Set HUBSPOT_ACCESS_TOKEN environment variable or configure a token in your profile"
+                    .to_string(),
         })
     }
 
@@ -100,7 +104,9 @@ mod tests {
     #[test]
     fn test_validate_token_format_valid() {
         // Valid tokens should be longer than 10 characters
-        assert!(validate_token_format("pat-na1-12345678-1234-1234-1234-123456789012"));
+        assert!(validate_token_format(
+            "pat-na1-12345678-1234-1234-1234-123456789012"
+        ));
         assert!(validate_token_format("abcdefghijk")); // 11 chars
     }
 

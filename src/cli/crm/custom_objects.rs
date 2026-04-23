@@ -114,7 +114,12 @@ pub struct CustomObjectListArgs {
     pub after: Option<String>,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Include archived records.
@@ -134,7 +139,12 @@ pub struct CustomObjectGetArgs {
     pub id: String,
 
     /// Properties to include (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 
@@ -202,7 +212,12 @@ pub struct CustomObjectSearchArgs {
     pub filter_groups: Option<String>,
 
     /// Properties to include in results.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Maximum results to return.
@@ -254,6 +269,11 @@ pub struct CustomObjectBatchReadArgs {
     pub ids: Vec<String>,
 
     /// Properties to include.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }

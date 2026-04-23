@@ -324,7 +324,12 @@ pub struct ListArgs {
     ///
     /// By default, only a subset of properties are returned.
     /// Specify additional properties to include them.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Include archived records.
@@ -340,7 +345,12 @@ pub struct GetArgs {
     pub id: String,
 
     /// Properties to include in response (comma-separated).
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 
@@ -406,7 +416,12 @@ pub struct SearchArgs {
     pub filter_groups: Option<String>,
 
     /// Properties to search.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 
     /// Maximum results to return.
@@ -474,7 +489,12 @@ pub struct CustomObjectGetArgs {
     pub id: String,
 
     /// Properties to include.
-    #[arg(short = 'P', long, value_delimiter = ',', help = "Properties to include")]
+    #[arg(
+        short = 'P',
+        long,
+        value_delimiter = ',',
+        help = "Properties to include"
+    )]
     pub properties: Option<Vec<String>>,
 }
 

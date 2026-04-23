@@ -95,3 +95,78 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
+
+  skill-install-check:
+    name: Skill install dry-run
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --bin hubspot
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+      - name: Dry-run installs every skill
+        run: |
+          set -euo pipefail
+          out=$(target/release/hubspot skill-install --dry-run --dir /tmp/skill-check --output json)
+          echo "$out" | jq .
+          count=$(echo "$out" | jq '.data.actions | length')
+          if [ "$count" -ne 8 ]; then
+            echo "expected 8 skills, got $count" >&2
+            exit 1
+          fi
+          expected='hubspot-contacts hubspot-companies hubspot-deals hubspot-tickets hubspot-products hubspot-quotes hubspot-line-items hubspot-custom-objects'
+          actual=$(echo "$out" | jq -r '.data.actions[].skill' | tr '\n' ' ' | sed 's/ $//')
+          if [ "$actual" != "$expected" ]; then
+            echo "unexpected skill list: $actual" >&2
+            exit 1
+          fi
+      - name: Real install writes files
+        run: |
+          set -euo pipefail
+          target/release/hubspot skill-install --dir /tmp/skill-real --force >/dev/null
+          test -f /tmp/skill-real/hubspot-contacts/SKILL.md
+          test -f /tmp/skill-real/hubspot-custom-objects/SKILL.md
+          head -1 /tmp/skill-real/hubspot-deals/SKILL.md | grep -q '^---$'
+
+  mcp-smoke:
+    name: MCP stdio smoke test
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --bin hubspot
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+      - name: initialize + tools/list handshake
+        run: |
+          set -euo pipefail
+          requests=$'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'
+          output=$(printf '%s' "$requests" | target/release/hubspot mcp serve)
+          echo "--- server output ---"
+          echo "$output"
+          echo "---"
+          init_proto=$(echo "$output" | sed -n '1p' | jq -r '.result.protocolVersion')
+          if [ "$init_proto" != "2024-11-05" ]; then
+            echo "initialize: unexpected protocolVersion: $init_proto" >&2
+            exit 1
+          fi
+          tool_count=$(echo "$output" | sed -n '2p' | jq '.result.tools | length')
+          if [ "$tool_count" -lt 40 ]; then
+            echo "tools/list: expected >=40 tools, got $tool_count" >&2
+            exit 1
+          fi
+          # every tool has name/description/inputSchema
+          echo "$output" | sed -n '2p' | jq -e '.result.tools | all(has("name") and has("description") and has("inputSchema"))' >/dev/null
+      - name: mcp install dry-run
+        run: |
+          set -euo pipefail
+          out=$(target/release/hubspot mcp install --client claude-code --dry-run --output json)
+          echo "$out" | jq .
+          echo "$out" | jq -e '.data.entry.args == ["mcp","serve"]' >/dev/null

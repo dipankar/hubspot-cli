@@ -9,6 +9,8 @@ pub mod config_cmd;
 pub mod crm;
 pub mod discover;
 pub mod global;
+pub mod mcp;
+pub mod skill;
 
 pub use app::{Cli, Command};
 pub use global::{GlobalOptions, OutputFormat};
