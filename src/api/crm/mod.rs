@@ -6,11 +6,11 @@ use serde::{de::DeserializeOwned, Serialize};
 
 use crate::api::client::ApiClient;
 use crate::api::common::{
-    BatchInput, BatchResponse, ListParams, ListResponse, SearchRequest, SearchResponse,
+    clamp_page_limit, BatchInput, BatchResponse, ListParams, ListResponse, SearchRequest,
+    SearchResponse,
 };
-use crate::cache::CacheCategory;
 use crate::error::Result;
-use crate::models::crm::{CreateInput, CrmObject, UpdateInput};
+use crate::models::crm::{CreateInput, UpdateInput};
 
 /// Generic CRM object API client.
 pub struct CrmObjectApi {
@@ -28,7 +28,13 @@ impl CrmObjectApi {
     }
 
     /// List objects with pagination.
-    pub async fn list<T: DeserializeOwned>(&self, params: ListParams) -> Result<ListResponse<T>> {
+    pub async fn list<T: DeserializeOwned>(
+        &self,
+        mut params: ListParams,
+    ) -> Result<ListResponse<T>> {
+        if let Some(limit) = params.limit {
+            params.limit = Some(clamp_page_limit(limit));
+        }
         let path = format!("/crm/v3/objects/{}", self.object_type);
         self.client.get_with_query(&path, &params).await
     }
@@ -82,8 +88,11 @@ impl CrmObjectApi {
     /// Search objects.
     pub async fn search<T: DeserializeOwned>(
         &self,
-        request: SearchRequest,
+        mut request: SearchRequest,
     ) -> Result<SearchResponse<T>> {
+        if let Some(limit) = request.limit {
+            request.limit = Some(clamp_page_limit(limit));
+        }
         let path = format!("/crm/v3/objects/{}/search", self.object_type);
         self.client.post(&path, &request).await
     }
@@ -302,7 +311,7 @@ impl OwnersApi {
             params.push(("email", e.to_string()));
         }
         if let Some(l) = limit {
-            params.push(("limit", l.to_string()));
+            params.push(("limit", clamp_page_limit(l).to_string()));
         }
         if let Some(a) = after {
             params.push(("after", a.to_string()));

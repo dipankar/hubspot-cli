@@ -82,14 +82,59 @@ jobs:
           copy target\${{ matrix.target }}\release\hubspot.exe dist\
           Compress-Archive -Path dist\hubspot.exe -DestinationPath ${{ matrix.artifact }}.${{ matrix.ext }}
 
+      - name: Generate checksum
+        run: |
+          cd dist
+          if command -v sha256sum &> /dev/null; then
+            sha256sum hubspot > ../${{ matrix.artifact }}.sha256
+          else
+            shasum -a 256 hubspot > ../${{ matrix.artifact }}.sha256
+          fi
+        if: runner.os != 'Windows'
+
+      - name: Generate checksum (Windows)
+        run: |
+          cd dist
+          certutil -hashfile hubspot.exe SHA256 | findstr /v "hash" > ..\${{ matrix.artifact }}.sha256
+        if: runner.os == 'Windows'
+
       - name: Upload artifact
         uses: softprops/action-gh-release@v1
         with:
-          files: ${{ matrix.artifact }}.${{ matrix.ext }}
+          files: |
+            ${{ matrix.artifact }}.${{ matrix.ext }}
+            ${{ matrix.artifact }}.sha256
+
+  checksums:
+    name: Generate combined checksums
+    needs: build-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+      - name: Download all artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release download "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern "*.sha256" \
+            --dir .
+      - name: Create SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cat *.sha256 > SHA256SUMS.txt
+      - name: Upload combined checksums
+        uses: softprops/action-gh-release@v1
+        with:
+          files: SHA256SUMS.txt
 
   release-sanity:
     name: Release sanity (${{ matrix.artifact }})
-    needs: build-release
+    needs:
+      - build-release
+      - checksums
     runs-on: ${{ matrix.os }}
     # Keep non-Linux out of this matrix — the draft release isn't guaranteed
     # queryable from every runner and the binaries are structurally identical

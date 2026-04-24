@@ -524,7 +524,7 @@ git clone https://github.com/dipankar/hubspot-cli
 cd hubspot-cli
 cargo build --release
 
-# Run tests (122 tests)
+# Run tests (130+ tests)
 cargo test
 
 # Format and lint
@@ -536,15 +536,33 @@ cargo install --path .
 
 ---
 
+## Security
+
+- **Tokens are never logged**: Access tokens use `secrecy::SecretString` and are never written to logs or error output.
+- **Account-isolated cache**: Cache directories are scoped by account hash to prevent cross-portal leakage.
+- **Zero `unsafe` code**: The codebase contains no `unsafe` blocks.
+- **Audited dependencies**: `cargo-deny` and `cargo-audit` run on every CI build.
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting and disclosure policy.
+
+---
+
 ## Contributing
 
-Contributions welcome! Please:
+Contributions welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on code style, testing, and the release process.
 
+Quick checklist:
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
 3. Write tests for new functionality
 4. Ensure `cargo test` and `cargo clippy` pass
 5. Submit a Pull Request
+
+---
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for version history and release notes.
 
 ---
 

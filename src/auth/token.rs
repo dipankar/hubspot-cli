@@ -16,10 +16,9 @@ pub struct PrivateTokenAuth {
 impl PrivateTokenAuth {
     /// Create a new provider from profile settings.
     pub fn from_profile(profile: &ProfileSettings) -> Self {
-        let token = profile
-            .get_access_token()
-            .map(|t| SecretString::new(t.into()));
-        Self { token }
+        Self {
+            token: profile.get_access_token(),
+        }
     }
 
     /// Create a new provider from a token string.
@@ -73,9 +72,22 @@ impl AuthProvider for PrivateTokenAuth {
 
 /// Validate that a token looks like a HubSpot access token.
 pub fn validate_token_format(token: &str) -> bool {
-    // HubSpot private access tokens start with "pat-" and are quite long
-    // They can also be regular access tokens from OAuth
-    !token.is_empty() && token.len() > 10
+    if token.is_empty() || token.len() <= 10 {
+        return false;
+    }
+    // Reject obviously invalid patterns (whitespace, newlines, common delimiters).
+    if token
+        .chars()
+        .any(|c| c.is_whitespace() || c == '\n' || c == '\r')
+    {
+        return false;
+    }
+    // HubSpot private app tokens start with "pat-" and include a region prefix.
+    if token.starts_with("pat-") {
+        return token.len() >= 20;
+    }
+    // OAuth access tokens are long alphanumeric strings.
+    token.len() >= 20
 }
 
 /// Get token from environment, checking multiple variables.
@@ -103,18 +115,25 @@ mod tests {
 
     #[test]
     fn test_validate_token_format_valid() {
-        // Valid tokens should be longer than 10 characters
         assert!(validate_token_format(
             "pat-na1-12345678-1234-1234-1234-123456789012"
         ));
-        assert!(validate_token_format("abcdefghijk")); // 11 chars
+        assert!(validate_token_format("pat-eu1-EXAMPLEEXAMPLEEXAMPLE"));
+        // OAuth-style token
+        assert!(validate_token_format(
+            "COabCDEFGHIjKLMNOpQrStuVwXyZaBcdEfGhIjKlMnOpQrStUvWxYzAbCdEfGhIjKlMnOpQrStUvWxYzA"
+        ));
     }
 
     #[test]
     fn test_validate_token_format_invalid() {
         assert!(!validate_token_format("")); // empty
         assert!(!validate_token_format("short")); // too short
-        assert!(!validate_token_format("1234567890")); // exactly 10, need > 10
+        assert!(!validate_token_format("1234567890")); // exactly 10
+        assert!(!validate_token_format("abcdefghijk")); // 11 chars but not pat- prefix
+        assert!(!validate_token_format("pat-short")); // pat- prefix but too short
+        assert!(!validate_token_format("pat-na1-with space")); // contains whitespace
+        assert!(!validate_token_format("pat-na1-with\nnewline")); // contains newline
     }
 
     #[test]

@@ -203,6 +203,120 @@ impl HubspotMock {
             .mount(&self.server)
             .await;
     }
+
+    /// Mount a mock for 500 Internal Server Error.
+    pub async fn mock_server_error(&self) {
+        Mock::given(method("GET"))
+            .and(path_regex("/crm/v3/objects/.*"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+                "status": "error",
+                "message": "Internal server error",
+                "category": "INTERNAL_ERROR"
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount a mock for 400 Bad Request with validation errors.
+    pub async fn mock_bad_request(&self) {
+        Mock::given(method("POST"))
+            .and(path("/crm/v3/objects/contacts"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "status": "error",
+                "message": "Property values were not valid",
+                "category": "VALIDATION_ERROR",
+                "context": {
+                    "validationResults": [
+                        {"name": "email", "message": "Email is invalid", "error": "INVALID_EMAIL"}
+                    ]
+                }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount a mock for 403 Forbidden with missing scopes.
+    pub async fn mock_forbidden(&self) {
+        Mock::given(method("GET"))
+            .and(path_regex("/crm/v3/objects/.*"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "status": "error",
+                "message": "This app hasn't been granted all required scopes",
+                "category": "MISSING_SCOPES",
+                "context": {
+                    "requiredScopes": ["crm.objects.contacts.read"]
+                }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount a mock for 429 with a specific Retry-After header.
+    pub async fn mock_rate_limit_with_retry_after(&self, retry_after: u64) {
+        Mock::given(method("GET"))
+            .and(path_regex("/crm/v3/objects/.*"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .set_body_json(json!({
+                        "status": "error",
+                        "message": "Rate limit exceeded",
+                        "category": "RATE_LIMITS"
+                    }))
+                    .insert_header("Retry-After", retry_after.to_string()),
+            )
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount a mock for updating a contact.
+    pub async fn mock_update_contact(&self, id: &str, response: serde_json::Value) {
+        Mock::given(method("PATCH"))
+            .and(path(format!("/crm/v3/objects/contacts/{}", id)))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount a mock for deleting a contact.
+    pub async fn mock_delete_contact(&self, id: &str) {
+        Mock::given(method("DELETE"))
+            .and(path(format!("/crm/v3/objects/contacts/{}", id)))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount a mock for searching contacts.
+    pub async fn mock_search_contacts(&self, contacts: Vec<serde_json::Value>) {
+        Mock::given(method("POST"))
+            .and(path("/crm/v3/objects/contacts/search"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "results": contacts,
+                "paging": { "next": null }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mount a mock for rate-limit headers endpoint.
+    pub async fn mock_rate_limit_headers(&self) {
+        Mock::given(method("GET"))
+            .and(path("/integrations/v1/limit/daily"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(
+                        json!({"name": "api-calls-daily", "limit": 250000, "remaining": 249999}),
+                    )
+                    .insert_header("x-hubspot-ratelimit-daily", "250000")
+                    .insert_header("x-hubspot-ratelimit-daily-remaining", "249999"),
+            )
+            .mount(&self.server)
+            .await;
+    }
 }
 
 /// Create a sample contact JSON for testing.

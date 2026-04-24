@@ -7,6 +7,7 @@
 //! 4. Default config file
 //! 5. Built-in defaults (lowest)
 
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -118,6 +119,12 @@ pub struct ApiSettings {
 
     /// Maximum delay between retries in milliseconds.
     pub max_retry_delay_ms: u64,
+
+    /// Maximum sustained request rate in requests per second.
+    pub rate_limit_per_second: u32,
+
+    /// Burst capacity for the rate limiter.
+    pub rate_limit_burst: u32,
 }
 
 impl Default for ApiSettings {
@@ -128,6 +135,8 @@ impl Default for ApiSettings {
             max_retries: 3,
             retry_delay_ms: 500,
             max_retry_delay_ms: 30000,
+            rate_limit_per_second: 15,
+            rate_limit_burst: 30,
         }
     }
 }
@@ -234,7 +243,12 @@ pub enum LogFormat {
 #[serde(default)]
 pub struct ProfileSettings {
     /// Access token (direct value, not recommended).
-    pub access_token: Option<String>,
+    ///
+    /// Deserialized from config so inline tokens still work, but never
+    /// re-serialized by our own code paths to avoid accidentally leaking
+    /// the secret when we write structured output.
+    #[serde(default, skip_serializing)]
+    pub access_token: Option<SecretString>,
 
     /// Environment variable name containing access token.
     pub access_token_env: Option<String>,
@@ -248,10 +262,10 @@ pub struct ProfileSettings {
 
 impl ProfileSettings {
     /// Get the access token, checking both direct value and environment variable.
-    pub fn get_access_token(&self) -> Option<String> {
+    pub fn get_access_token(&self) -> Option<SecretString> {
         // First try direct token
         if let Some(ref token) = self.access_token {
-            if !token.is_empty() {
+            if !token.expose_secret().is_empty() {
                 return Some(token.clone());
             }
         }
@@ -260,7 +274,7 @@ impl ProfileSettings {
         if let Some(ref env_var) = self.access_token_env {
             if let Ok(token) = std::env::var(env_var) {
                 if !token.is_empty() {
-                    return Some(token);
+                    return Some(SecretString::new(token.into()));
                 }
             }
         }
@@ -273,7 +287,9 @@ impl Settings {
     /// Get the active profile settings.
     pub fn active_profile(&self, profile_name: Option<&str>) -> &ProfileSettings {
         let name = profile_name.unwrap_or(&self.default_profile);
-        self.profiles.get(name).unwrap_or(&DEFAULT_PROFILE)
+        self.profiles
+            .get(name)
+            .unwrap_or_else(|| DEFAULT_PROFILE.get_or_init(ProfileSettings::default))
     }
 
     /// Get the cache directory, using default if not set.
@@ -303,12 +319,7 @@ impl Settings {
 }
 
 /// Default profile for when none is configured.
-static DEFAULT_PROFILE: ProfileSettings = ProfileSettings {
-    access_token: None,
-    access_token_env: None,
-    portal_id: None,
-    api_base_url: None,
-};
+static DEFAULT_PROFILE: std::sync::OnceLock<ProfileSettings> = std::sync::OnceLock::new();
 
 /// Get the default cache directory.
 fn default_cache_dir() -> PathBuf {

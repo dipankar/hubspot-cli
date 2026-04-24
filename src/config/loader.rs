@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::error::{ConfigError, HubspotError, Result};
 
-use super::settings::{ProfileSettings, Settings};
+use super::settings::Settings;
 
 /// Load configuration from all sources.
 ///
@@ -36,7 +36,7 @@ pub fn load_config() -> Result<Settings> {
 
 /// Load settings from a TOML file.
 fn load_from_file(path: &Path) -> Result<Settings> {
-    let contents = fs::read_to_string(path).map_err(|e| {
+    let contents = fs::read_to_string(path).map_err(|_e| {
         HubspotError::Config(ConfigError::NotFound {
             path: path.display().to_string(),
         })
@@ -107,10 +107,7 @@ fn apply_env_overrides(settings: &mut Settings) {
 
 /// Ensure a default profile exists with environment token.
 fn ensure_default_profile(settings: &mut Settings) {
-    let default_profile = settings
-        .profiles
-        .entry("default".to_string())
-        .or_insert_with(ProfileSettings::default);
+    let default_profile = settings.profiles.entry("default".to_string()).or_default();
 
     // If no token source is configured, use HUBSPOT_ACCESS_TOKEN
     if default_profile.access_token.is_none() && default_profile.access_token_env.is_none() {
@@ -133,10 +130,10 @@ pub fn init_config() -> Result<bool> {
     // Create directory if it doesn't exist
     if !config_dir.exists() {
         fs::create_dir_all(&config_dir).map_err(|e| {
-            HubspotError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("Failed to create config directory: {}", e),
-            ))
+            HubspotError::Io(std::io::Error::other(format!(
+                "Failed to create config directory: {}",
+                e
+            )))
         })?;
     }
 
@@ -171,6 +168,10 @@ max_retries = 3
 retry_delay_ms = 500
 # Maximum retry delay in milliseconds
 max_retry_delay_ms = 30000
+# Sustained request rate limit (requests per second)
+rate_limit_per_second = 15
+# Burst capacity for the rate limiter
+rate_limit_burst = 30
 
 [cache]
 # Enable caching
@@ -214,10 +215,10 @@ access_token_env = "HUBSPOT_ACCESS_TOKEN"
 "#;
 
     fs::write(&config_file, default_config).map_err(|e| {
-        HubspotError::Io(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            format!("Failed to write config file: {}", e),
-        ))
+        HubspotError::Io(std::io::Error::other(format!(
+            "Failed to write config file: {}",
+            e
+        )))
     })?;
 
     Ok(true)
@@ -232,6 +233,7 @@ fn toml_from_str<T: DeserializeOwned>(s: &str) -> std::result::Result<T, toml::d
 
 #[cfg(test)]
 mod tests {
+    use super::super::settings::ProfileSettings;
     use super::*;
     use tempfile::TempDir;
 
@@ -340,10 +342,14 @@ mod tests {
     #[test]
     fn test_merge_settings() {
         let mut base = Settings::default();
-        let mut file = Settings::default();
-
-        file.default_profile = "custom".to_string();
-        file.api.timeout_seconds = 60;
+        let mut file = Settings {
+            default_profile: "custom".to_string(),
+            api: crate::config::settings::ApiSettings {
+                timeout_seconds: 60,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         file.profiles.insert(
             "custom".to_string(),
             ProfileSettings {
@@ -424,7 +430,7 @@ access_token_env = "TEST_TOKEN"
     fn test_init_config_creates_file() {
         let dir = TempDir::new().unwrap();
         let config_dir = dir.path().join("config");
-        let config_file = config_dir.join("config.toml");
+        let _config_file = config_dir.join("config.toml");
 
         // Temporarily override the config paths
         // Since we can't easily mock Settings::config_file(), we just test the function behavior

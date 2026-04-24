@@ -3,6 +3,10 @@
 //! This CLI provides full coverage of the HubSpot API with structured JSON output
 //! optimized for LLM agents and automation.
 
+// Many public API items are not exercised internally; suppress dead_code globally
+// so CI doesn't fail on public structs/functions that exist for consumers.
+#![allow(dead_code)]
+
 mod api;
 mod auth;
 mod cache;
@@ -94,10 +98,12 @@ async fn run(cli: Cli) -> Result<()> {
 
     // Create cache manager scoped to this account
     // Uses the access token as the account identifier (hashed for security)
-    let account_id = profile.get_access_token();
+    let account_token = profile.get_access_token();
     let cache = Arc::new(CacheManager::new(
         settings.cache.clone(),
-        account_id.as_deref(),
+        account_token
+            .as_ref()
+            .map(secrecy::ExposeSecret::expose_secret),
     )?);
 
     // Create output formatter
@@ -332,12 +338,7 @@ async fn handle_contacts_command(
             } else {
                 serde_json::to_string(&result)
             }
-            .map_err(|e| {
-                HubspotError::Io(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    e.to_string(),
-                ))
-            })?;
+            .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
 
             println!("{}", json);
             Ok(())
@@ -505,8 +506,8 @@ async fn handle_contacts_command(
             };
 
             let sorts = args.sort.map(|s| {
-                let (prop, dir) = if s.starts_with('-') {
-                    (s[1..].to_string(), SortDirection::Descending)
+                let (prop, dir) = if let Some(stripped) = s.strip_prefix('-') {
+                    (stripped.to_string(), SortDirection::Descending)
                 } else {
                     (s, SortDirection::Ascending)
                 };
@@ -544,12 +545,8 @@ async fn handle_contacts_command(
                 metadata: None,
             };
 
-            let json = serde_json::to_string_pretty(&result).map_err(|e| {
-                HubspotError::Io(std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    e.to_string(),
-                ))
-            })?;
+            let json = serde_json::to_string_pretty(&result)
+                .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
 
             println!("{}", json);
             Ok(())
@@ -2262,7 +2259,7 @@ fn build_line_item_update_properties(
 fn format_list_response<T: serde::Serialize>(
     response: &crate::api::common::ListResponse<T>,
     global: &cli::GlobalOptions,
-    formatter: &Formatter,
+    _formatter: &Formatter,
 ) -> Result<()> {
     let paging = response.paging.as_ref().map(|p| {
         let has_more = p.next.is_some();
@@ -2285,18 +2282,14 @@ fn format_list_response<T: serde::Serialize>(
     } else {
         serde_json::to_string(&result)
     }
-    .map_err(|e| {
-        HubspotError::Io(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            e.to_string(),
-        ))
-    })?;
+    .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
 
     println!("{}", json);
     Ok(())
 }
 
 /// Handle search command helper.
+#[allow(clippy::too_many_arguments)]
 async fn handle_search_command<T: serde::de::DeserializeOwned + serde::Serialize>(
     api: &crate::api::crm::CrmObjectApi,
     query: Option<String>,
@@ -2333,8 +2326,8 @@ async fn handle_search_command<T: serde::de::DeserializeOwned + serde::Serialize
     };
 
     let sorts = sort.map(|s| {
-        let (prop, dir) = if s.starts_with('-') {
-            (s[1..].to_string(), SortDirection::Descending)
+        let (prop, dir) = if let Some(stripped) = s.strip_prefix('-') {
+            (stripped.to_string(), SortDirection::Descending)
         } else {
             (s, SortDirection::Ascending)
         };
@@ -2371,12 +2364,8 @@ async fn handle_search_command<T: serde::de::DeserializeOwned + serde::Serialize
         metadata: None,
     };
 
-    let json = serde_json::to_string_pretty(&result).map_err(|e| {
-        HubspotError::Io(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            e.to_string(),
-        ))
-    })?;
+    let json = serde_json::to_string_pretty(&result)
+        .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
 
     println!("{}", json);
     Ok(())
@@ -2627,8 +2616,13 @@ async fn handle_config_command(
                 formatter.print_success(&result)
             } else if args.all || (!args.metadata && !args.objects) {
                 // Clear cache for current account only
-                let account_id = profile.get_access_token();
-                let cache = CacheManager::new(settings.cache.clone(), account_id.as_deref())?;
+                let account_token = profile.get_access_token();
+                let cache = CacheManager::new(
+                    settings.cache.clone(),
+                    account_token
+                        .as_ref()
+                        .map(secrecy::ExposeSecret::expose_secret),
+                )?;
                 cache.clear().await?;
                 let result = serde_json::json!({
                     "cleared": "current_account",

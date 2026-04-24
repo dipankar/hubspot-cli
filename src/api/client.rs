@@ -4,14 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use governor::{Quota, RateLimiter};
-use reqwest::{header, Client, RequestBuilder, Response, StatusCode};
+use reqwest::{header, Client, Response, StatusCode};
 use secrecy::ExposeSecret;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::auth::AuthProvider;
-use crate::cache::{CacheCategory, CacheManager};
+use crate::cache::CacheManager;
 use crate::config::ApiSettings;
 use crate::error::{ApiError, AuthError, FieldError, HubspotError, Result};
 
@@ -36,6 +36,7 @@ pub struct ApiClient {
         governor::clock::DefaultClock,
     >,
     rate_limit_info: Arc<RwLock<RateLimitInfo>>,
+    request_lock: Arc<Mutex<()>>,
 }
 
 impl ApiClient {
@@ -55,9 +56,11 @@ impl ApiClient {
                 })
             })?;
 
-        // Rate limiter: ~15 requests per second with burst of 30
-        let quota = Quota::per_second(std::num::NonZeroU32::new(15).unwrap())
-            .allow_burst(std::num::NonZeroU32::new(30).unwrap());
+        let rps = std::num::NonZeroU32::new(settings.rate_limit_per_second.max(1))
+            .expect("rate_limit_per_second clamped to >= 1");
+        let burst = std::num::NonZeroU32::new(settings.rate_limit_burst.max(1))
+            .expect("rate_limit_burst clamped to >= 1");
+        let quota = Quota::per_second(rps).allow_burst(burst);
         let rate_limiter = RateLimiter::direct(quota);
 
         Ok(Self {
@@ -68,6 +71,7 @@ impl ApiClient {
             settings,
             rate_limiter,
             rate_limit_info: Arc::new(RwLock::new(RateLimitInfo::default())),
+            request_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -84,21 +88,14 @@ impl ApiClient {
         query: &Q,
     ) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
-
-        // Wait for rate limit
-        self.rate_limiter.until_ready().await;
-
-        let token = self.auth.get_token().await?;
-
         let response = self
-            .client
-            .get(&url)
-            .bearer_auth(token.expose_secret())
-            .query(query)
-            .send()
-            .await
-            .map_err(|e| self.handle_request_error(e))?;
-
+            .send_with_retry(|token| {
+                self.client
+                    .get(&url)
+                    .bearer_auth(token.expose_secret())
+                    .query(query)
+            })
+            .await?;
         self.handle_response(response).await
     }
 
@@ -119,22 +116,11 @@ impl ApiClient {
     /// Make a DELETE request.
     pub async fn delete(&self, path: &str) -> Result<()> {
         let url = format!("{}{}", self.base_url, path);
-
-        // Wait for rate limit
-        self.rate_limiter.until_ready().await;
-
-        let token = self.auth.get_token().await?;
-
         let response = self
-            .client
-            .delete(&url)
-            .bearer_auth(token.expose_secret())
-            .send()
-            .await
-            .map_err(|e| self.handle_request_error(e))?;
-
-        // Update rate limit info from headers
-        self.update_rate_limit_info(&response).await;
+            .send_with_retry(|token| {
+                self.client.delete(&url).bearer_auth(token.expose_secret())
+            })
+            .await?;
 
         if response.status().is_success() {
             Ok(())
@@ -151,44 +137,63 @@ impl ApiClient {
         body: Option<&B>,
     ) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
+        let response = self
+            .send_with_retry(|token| {
+                let mut request = self
+                    .client
+                    .request(method.clone(), &url)
+                    .bearer_auth(token.expose_secret())
+                    .header(header::CONTENT_TYPE, "application/json");
+                if let Some(b) = body {
+                    request = request.json(b);
+                }
+                request
+            })
+            .await?;
+        self.handle_response(response).await
+    }
+
+    /// Send a request with rate-limiting, 429/5xx retries, and transient
+    /// network-error retries. The builder closure is invoked for each attempt.
+    async fn send_with_retry<F>(&self, build_request: F) -> Result<Response>
+    where
+        F: Fn(&secrecy::SecretString) -> reqwest::RequestBuilder,
+    {
         let mut attempt = 0;
 
         loop {
-            // Wait for rate limit
-            self.rate_limiter.until_ready().await;
+            let send_result = {
+                let _guard = self.request_lock.lock().await;
+                self.rate_limiter.until_ready().await;
+                let token = self.auth.get_token().await?;
+                build_request(&token).send().await
+            };
 
-            let token = self.auth.get_token().await?;
+            let response = match send_result {
+                Ok(resp) => resp,
+                Err(e) => {
+                    if is_transient_network_error(&e) && attempt < self.settings.max_retries {
+                        let delay = self.calculate_retry_delay(attempt, None);
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(self.handle_request_error(e));
+                }
+            };
 
-            let mut request = self
-                .client
-                .request(method.clone(), &url)
-                .bearer_auth(token.expose_secret())
-                .header(header::CONTENT_TYPE, "application/json");
-
-            if let Some(b) = body {
-                request = request.json(b);
-            }
-
-            let response = request
-                .send()
-                .await
-                .map_err(|e| self.handle_request_error(e))?;
-
-            // Update rate limit info from headers
             self.update_rate_limit_info(&response).await;
 
-            // Check if we need to retry
-            if response.status() == StatusCode::TOO_MANY_REQUESTS {
-                if attempt < self.settings.max_retries {
-                    let retry_after = self.get_retry_after(&response);
-                    let delay = self.calculate_retry_delay(attempt, retry_after);
-                    tokio::time::sleep(delay).await;
-                    attempt += 1;
-                    continue;
-                }
+            if response.status() == StatusCode::TOO_MANY_REQUESTS
+                && attempt < self.settings.max_retries
+            {
+                let retry_after = self.get_retry_after(&response);
+                let delay = self.calculate_retry_delay(attempt, retry_after);
+                tokio::time::sleep(delay).await;
+                attempt += 1;
+                continue;
             }
 
-            // Check for server errors that might be transient
             if response.status().is_server_error() && attempt < self.settings.max_retries {
                 let delay = self.calculate_retry_delay(attempt, None);
                 tokio::time::sleep(delay).await;
@@ -196,7 +201,7 @@ impl ApiClient {
                 continue;
             }
 
-            return self.handle_response(response).await;
+            return Ok(response);
         }
     }
 
@@ -223,6 +228,8 @@ impl ApiClient {
             .get("x-hubspot-correlation-id")
             .and_then(|v| v.to_str().ok())
             .map(String::from);
+        // Extract retry-after header before consuming the body.
+        let retry_after = self.get_retry_after(&response);
 
         // Try to parse HubSpot error response
         let error_body = response.text().await.ok();
@@ -265,7 +272,7 @@ impl ApiClient {
             StatusCode::TOO_MANY_REQUESTS => {
                 let info = self.rate_limit_info.read().await;
                 HubspotError::Api(ApiError::RateLimitExceeded {
-                    retry_after_seconds: Some(60),
+                    retry_after_seconds: retry_after,
                     daily_remaining: info.daily_remaining,
                     reset_at: None,
                 })
@@ -377,16 +384,20 @@ impl ApiClient {
 
     /// Calculate retry delay with exponential backoff and jitter.
     fn calculate_retry_delay(&self, attempt: u32, retry_after: Option<u64>) -> Duration {
+        let max = Duration::from_millis(self.settings.max_retry_delay_ms);
+
         if let Some(seconds) = retry_after {
-            return Duration::from_secs(seconds.min(self.settings.max_retry_delay_ms / 1000));
+            let requested = Duration::from_secs(seconds);
+            return requested.min(max);
         }
 
         let base = self.settings.retry_delay_ms;
-        let exponential = base * 2u64.pow(attempt);
+        // Saturating math avoids overflow when attempt is large.
+        let exponential = base.saturating_mul(2u64.saturating_pow(attempt));
         let jitter = rand::random::<u64>() % (exponential / 4 + 1);
-        let delay = (exponential + jitter).min(self.settings.max_retry_delay_ms);
+        let delay_ms = exponential.saturating_add(jitter);
 
-        Duration::from_millis(delay)
+        Duration::from_millis(delay_ms).min(max)
     }
 
     /// Get current rate limit info.
@@ -409,6 +420,11 @@ struct HubSpotErrorResponse {
     category: String,
     #[serde(default)]
     context: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Decide whether a reqwest error looks transient and worth retrying.
+fn is_transient_network_error(error: &reqwest::Error) -> bool {
+    error.is_timeout() || error.is_connect() || error.is_request()
 }
 
 // Using rand crate for jitter

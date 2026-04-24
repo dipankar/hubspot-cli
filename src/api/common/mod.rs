@@ -2,6 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
+/// HubSpot's minimum page size for list/search endpoints.
+pub const MIN_PAGE_LIMIT: u32 = 1;
+
+/// HubSpot's maximum page size for list/search endpoints.
+pub const MAX_PAGE_LIMIT: u32 = 100;
+
+/// Clamp a pagination limit to the HubSpot-supported range.
+pub fn clamp_page_limit(limit: u32) -> u32 {
+    limit.clamp(MIN_PAGE_LIMIT, MAX_PAGE_LIMIT)
+}
+
 /// Pagination parameters for list requests.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ListParams {
@@ -21,7 +32,7 @@ impl ListParams {
     }
 
     pub fn limit(mut self, limit: u32) -> Self {
-        self.limit = Some(limit);
+        self.limit = Some(clamp_page_limit(limit));
         self
     }
 

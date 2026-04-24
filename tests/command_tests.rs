@@ -8,11 +8,10 @@ mod common;
 use assert_cmd::Command;
 use common::{sample_company, sample_contact, sample_deal, HubspotMock};
 use predicates::prelude::*;
-use serde_json::json;
 
 /// Get a command to run the hubspot binary with a mock server.
 fn hubspot_with_mock(mock: &HubspotMock) -> Command {
-    let mut cmd = Command::cargo_bin("hubspot").unwrap();
+    let mut cmd = assert_cmd::cargo_bin_cmd!("hubspot");
     cmd.env("HUBSPOT_ACCESS_TOKEN", "test-token")
         .env("HUBSPOT_API_BASE_URL", mock.url())
         .env("HUBSPOT_NO_CACHE", "true");
@@ -301,4 +300,198 @@ async fn test_contacts_list_empty_results() {
         .assert()
         .success()
         .stdout(predicate::str::contains("success"));
+}
+
+#[tokio::test]
+async fn test_server_error_500() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_server_error().await;
+
+    hubspot_with_mock(&mock)
+        .args(["crm", "contacts", "list"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("SERVER_ERROR"));
+}
+
+#[tokio::test]
+async fn test_bad_request_400_validation() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_bad_request().await;
+
+    let output = hubspot_with_mock(&mock)
+        .args([
+            "crm",
+            "contacts",
+            "create",
+            "--email",
+            "invalid",
+            "--firstname",
+            "Test",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+
+    let output_str = String::from_utf8_lossy(&output);
+    assert!(
+        output_str.contains("VALIDATION_ERROR")
+            || output_str.contains("INVALID_EMAIL")
+            || output_str.contains("BadRequest")
+    );
+}
+
+#[tokio::test]
+async fn test_forbidden_403_missing_scopes() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_forbidden().await;
+
+    hubspot_with_mock(&mock)
+        .args(["crm", "contacts", "list"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("INSUFFICIENT_SCOPE"));
+}
+
+#[tokio::test]
+async fn test_rate_limit_with_retry_after() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_rate_limit_with_retry_after(120).await;
+
+    let output = hubspot_with_mock(&mock)
+        .args(["crm", "contacts", "list"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+
+    let output_str = String::from_utf8_lossy(&output);
+    assert!(output_str.contains("RATE_LIMIT_EXCEEDED"));
+    assert!(output_str.contains("120"));
+}
+
+#[tokio::test]
+async fn test_output_format_table() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_list_contacts(vec![sample_contact("1", "alice@example.com", "Alice")])
+        .await;
+
+    let output = hubspot_with_mock(&mock)
+        .args([
+            "--output", "table", "crm", "contacts", "list", "--limit", "1",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let output_str = String::from_utf8_lossy(&output);
+    assert!(output_str.contains("alice@example.com") || output_str.contains("Alice"));
+}
+
+#[tokio::test]
+async fn test_output_format_csv() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_list_contacts(vec![sample_contact("1", "alice@example.com", "Alice")])
+        .await;
+
+    let output = hubspot_with_mock(&mock)
+        .args(["--output", "csv", "crm", "contacts", "list", "--limit", "1"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let output_str = String::from_utf8_lossy(&output);
+    assert!(output_str.contains("alice@example.com") || output_str.contains("success"));
+}
+
+#[tokio::test]
+async fn test_update_contact_success() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_update_contact(
+        "12345",
+        sample_contact("12345", "updated@example.com", "Updated"),
+    )
+    .await;
+
+    hubspot_with_mock(&mock)
+        .args([
+            "crm",
+            "contacts",
+            "update",
+            "12345",
+            "--properties",
+            "{\"firstname\":\"Updated\"}",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("success"));
+}
+
+#[tokio::test]
+async fn test_delete_contact_success() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_delete_contact("12345").await;
+
+    hubspot_with_mock(&mock)
+        .args(["crm", "contacts", "delete", "12345", "--yes"])
+        .assert()
+        .success();
+}
+
+#[tokio::test]
+async fn test_search_contacts_success() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_search_contacts(vec![sample_contact("1", "found@example.com", "Found")])
+        .await;
+
+    hubspot_with_mock(&mock)
+        .args(["crm", "contacts", "search", "--query", "found@example.com"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("found@example.com"));
+}
+
+#[tokio::test]
+async fn test_discover_rate_limits_success() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_rate_limit_headers().await;
+
+    hubspot_with_mock(&mock)
+        .args(["discover", "rate-limits"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("success"))
+        .stdout(predicate::str::contains("daily_remaining"));
+}
+
+#[tokio::test]
+async fn test_discover_objects_success() {
+    let mock = HubspotMock::new().await;
+
+    mock.mock_discover_objects().await;
+
+    hubspot_with_mock(&mock)
+        .args(["discover", "objects"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("success"))
+        .stdout(predicate::str::contains("contacts"))
+        .stdout(predicate::str::contains("companies"));
 }

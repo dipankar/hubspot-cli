@@ -11,6 +11,7 @@ documentation = "https://github.com/dipankar/hubspot-cli#readme"
 keywords = ["hubspot", "cli", "crm", "api", "llm"]
 categories = ["command-line-utilities", "api-bindings"]
 rust-version = "1.75"
+exclude = ["package.json", "bin/", "scripts/", "documentation/", ".github/"]
 
 [[bin]]
 name = "hubspot"
@@ -65,7 +66,7 @@ comfy-table = "7"
 # Async utilities
 async-trait = "0.1"
 futures = "0.3"
-rand = "0.10.0"
+rand = "0.10.1"
 sha2 = "0.10.9"
 hex = "0.4.3"
 

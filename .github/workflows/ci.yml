@@ -68,6 +68,15 @@ jobs:
       - name: Run audit
         run: cargo audit
 
+  cargo-deny:
+    name: Cargo Deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v1
+        with:
+          command: check advisories bans licenses sources
+
   build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}

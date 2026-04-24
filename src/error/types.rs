@@ -180,6 +180,7 @@ pub enum ValidationError {
 }
 
 /// Cache-related errors.
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Error)]
 pub enum CacheError {
     #[error("Cache read error: {message}")]
@@ -416,7 +417,7 @@ impl ErrorResponse {
             ApiError::RateLimitExceeded {
                 retry_after_seconds,
                 daily_remaining,
-                reset_at,
+                reset_at: _,
             } => {
                 let mut suggestions = vec![];
                 if let Some(seconds) = retry_after_seconds {

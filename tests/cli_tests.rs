@@ -8,7 +8,7 @@ use predicates::prelude::*;
 
 /// Get a command to run the hubspot binary.
 fn hubspot() -> Command {
-    Command::cargo_bin("hubspot").unwrap()
+    assert_cmd::cargo_bin_cmd!("hubspot")
 }
 
 #[test]

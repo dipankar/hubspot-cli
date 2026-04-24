@@ -35,27 +35,21 @@ impl Formatter {
                     serde_json::to_string(&response)
                 };
                 json.map_err(|e| {
-                    HubspotError::Io(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("JSON serialization error: {}", e),
-                    ))
+                    HubspotError::Io(std::io::Error::other(format!(
+                        "JSON serialization error: {}",
+                        e
+                    )))
                 })
             }
             Self::Table => {
                 let value = serde_json::to_value(data).map_err(|e| {
-                    HubspotError::Io(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("Serialization error: {}", e),
-                    ))
+                    HubspotError::Io(std::io::Error::other(format!("Serialization error: {}", e)))
                 })?;
                 Ok(format_as_table(&value))
             }
             Self::Csv => {
                 let value = serde_json::to_value(data).map_err(|e| {
-                    HubspotError::Io(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("Serialization error: {}", e),
-                    ))
+                    HubspotError::Io(std::io::Error::other(format!("Serialization error: {}", e)))
                 })?;
                 Ok(format_as_csv(&value))
             }
@@ -234,7 +228,7 @@ fn format_as_table(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Array(arr) => {
             if let Some(serde_json::Value::Object(first)) = arr.first() {
-                let headers: Vec<Cell> = first.keys().map(|k| Cell::new(k)).collect();
+                let headers: Vec<Cell> = first.keys().map(Cell::new).collect();
                 table.set_header(headers);
 
                 for item in arr {
@@ -433,6 +427,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)]
     fn test_format_json_value_primitives() {
         assert_eq!(format_json_value(&json!(null)), "");
         assert_eq!(format_json_value(&json!(true)), "true");

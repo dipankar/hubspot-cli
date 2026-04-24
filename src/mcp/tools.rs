@@ -232,7 +232,10 @@ macro_rules! dispatch_by_cli {
             "products" => $fn::<4>,
             "quotes" => $fn::<5>,
             "line-items" => $fn::<6>,
-            _ => panic!("unknown cli object: {}", $cli),
+            _ => unreachable!(
+                "unknown cli object '{}' — OBJECTS and CLI_SLUGS are kept in sync by tests",
+                $cli
+            ),
         }
     };
 }
@@ -897,4 +900,23 @@ fn join_csv(values: &[Value]) -> String {
 /// per-object tool names/descriptions; call count is bounded (~50).
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_object_slugs_in_sync() {
+        // Every OBJECTS.cli must exist in CLI_SLUGS at the same index,
+        // otherwise dispatch_by_cli! could hit unreachable!.
+        assert_eq!(OBJECTS.len(), CLI_SLUGS.len());
+        for (i, obj) in OBJECTS.iter().enumerate() {
+            assert_eq!(
+                obj.cli, CLI_SLUGS[i],
+                "OBJECTS[{}].cli ('{}') does not match CLI_SLUGS[{}] ('{}')",
+                i, obj.cli, i, CLI_SLUGS[i]
+            );
+        }
+    }
 }

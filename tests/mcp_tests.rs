@@ -1,6 +1,5 @@
 //! End-to-end tests for the MCP server (`hubspot mcp serve`).
 
-use assert_cmd::cargo::CommandCargoExt;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -14,8 +13,7 @@ struct McpChild {
 
 impl McpChild {
     fn spawn() -> Self {
-        let mut child = Command::cargo_bin("hubspot")
-            .unwrap()
+        let mut child = Command::new(assert_cmd::cargo_bin!("hubspot"))
             .args(["mcp", "serve"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

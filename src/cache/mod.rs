@@ -67,11 +67,7 @@ impl<T> CachedEntry<T> {
             .as_secs();
 
         let expires_at = self.cached_at + self.ttl_seconds;
-        if now < expires_at {
-            expires_at - now
-        } else {
-            0
-        }
+        expires_at.saturating_sub(now)
     }
 }
 
@@ -221,7 +217,7 @@ impl CacheManager {
 
     /// Clear cached data for a specific category.
     pub async fn clear_category(&self, category: CacheCategory) -> Result<()> {
-        let prefix = category_prefix(category);
+        let _prefix = category_prefix(category);
         // Note: cacache doesn't support prefix deletion directly,
         // so we'd need to iterate. For now, this clears everything.
         // A production implementation would track keys by category.

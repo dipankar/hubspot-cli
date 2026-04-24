@@ -27,9 +27,9 @@ use clap::{Args, Subcommand};
 ///   - company
 ///   - website
 ///   - lifecyclestage: subscriber, lead, marketingqualifiedlead,
-///                     salesqualifiedlead, opportunity, customer, evangelist, other
+///     salesqualifiedlead, opportunity, customer, evangelist, other
 ///   - hs_lead_status: NEW, OPEN, IN_PROGRESS, OPEN_DEAL, UNQUALIFIED,
-///                     ATTEMPTED_TO_CONTACT, CONNECTED, BAD_TIMING
+///     ATTEMPTED_TO_CONTACT, CONNECTED, BAD_TIMING
 ///
 /// EXAMPLES:
 ///   # List first 10 contacts

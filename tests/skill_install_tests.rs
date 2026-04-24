@@ -1,6 +1,5 @@
 //! End-to-end tests for `hubspot skill-install`.
 
-use assert_cmd::Command;
 use serde_json::Value;
 use std::fs;
 use tempfile::tempdir;
@@ -19,8 +18,7 @@ const EXPECTED_SKILLS: &[&str] = &[
 #[test]
 fn dry_run_lists_every_skill() {
     let dir = tempdir().unwrap();
-    let out = Command::cargo_bin("hubspot")
-        .unwrap()
+    let out = assert_cmd::cargo_bin_cmd!("hubspot")
         .args([
             "skill-install",
             "--dry-run",
@@ -54,8 +52,7 @@ fn dry_run_lists_every_skill() {
 #[test]
 fn real_install_writes_files_with_frontmatter() {
     let dir = tempdir().unwrap();
-    Command::cargo_bin("hubspot")
-        .unwrap()
+    assert_cmd::cargo_bin_cmd!("hubspot")
         .args([
             "skill-install",
             "--dir",
@@ -90,8 +87,7 @@ fn existing_file_is_preserved_without_force() {
     let target = dir.path();
 
     // First install.
-    Command::cargo_bin("hubspot")
-        .unwrap()
+    assert_cmd::cargo_bin_cmd!("hubspot")
         .args(["skill-install", "--dir", target.to_str().unwrap()])
         .assert()
         .success();
@@ -101,8 +97,7 @@ fn existing_file_is_preserved_without_force() {
     fs::write(&path, "LOCAL EDIT").unwrap();
 
     // Second install (no --force) — sentinel must survive.
-    let out = Command::cargo_bin("hubspot")
-        .unwrap()
+    let out = assert_cmd::cargo_bin_cmd!("hubspot")
         .args([
             "skill-install",
             "--dir",
@@ -131,8 +126,7 @@ fn force_overwrites_existing_files() {
     let dir = tempdir().unwrap();
     let target = dir.path();
 
-    Command::cargo_bin("hubspot")
-        .unwrap()
+    assert_cmd::cargo_bin_cmd!("hubspot")
         .args(["skill-install", "--dir", target.to_str().unwrap()])
         .assert()
         .success();
@@ -140,8 +134,7 @@ fn force_overwrites_existing_files() {
     let path = target.join("hubspot-contacts").join("SKILL.md");
     fs::write(&path, "LOCAL EDIT").unwrap();
 
-    Command::cargo_bin("hubspot")
-        .unwrap()
+    assert_cmd::cargo_bin_cmd!("hubspot")
         .args([
             "skill-install",
             "--dir",
@@ -159,8 +152,7 @@ fn force_overwrites_existing_files() {
 #[test]
 fn only_flag_scopes_the_install() {
     let dir = tempdir().unwrap();
-    let out = Command::cargo_bin("hubspot")
-        .unwrap()
+    let out = assert_cmd::cargo_bin_cmd!("hubspot")
         .args([
             "skill-install",
             "--dir",
