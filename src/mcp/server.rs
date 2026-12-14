@@ -126,6 +126,13 @@ fn tools_call(params: &Value) -> Result<Value, (i64, String)> {
 
     // Force structured JSON output regardless of user config.
     let mut full_argv: Vec<String> = vec!["--output".into(), "json".into()];
+    if arguments
+        .get("dry_run")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        full_argv.push("--dry-run".into());
+    }
     full_argv.extend(argv);
 
     let output = Command::new(&exe)

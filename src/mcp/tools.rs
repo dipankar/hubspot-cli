@@ -21,7 +21,13 @@ pub struct ToolSpec {
 }
 
 /// Full tool catalog. Order is preserved in `tools/list` responses.
-pub fn all_tools() -> Vec<ToolSpec> {
+/// Built once; later calls return the cached list.
+pub fn all_tools() -> &'static [ToolSpec] {
+    static TOOLS: std::sync::OnceLock<Vec<ToolSpec>> = std::sync::OnceLock::new();
+    TOOLS.get_or_init(build_tools)
+}
+
+fn build_tools() -> Vec<ToolSpec> {
     let mut v = Vec::new();
     v.extend(auth_tools());
     v.extend(discover_tools());
@@ -37,8 +43,8 @@ pub fn all_tools() -> Vec<ToolSpec> {
 }
 
 /// Look up a tool by name.
-pub fn find_tool(name: &str) -> Option<ToolSpec> {
-    all_tools().into_iter().find(|t| t.name == name)
+pub fn find_tool(name: &str) -> Option<&'static ToolSpec> {
+    all_tools().iter().find(|t| t.name == name)
 }
 
 /// CRM object descriptor. `(cli_slug, tool_slug, display)`.
@@ -49,6 +55,14 @@ struct ObjectDesc {
     tool: &'static str,
     /// Human-readable singular description (for tool summaries).
     noun: &'static str,
+    /// The CLI has `search` for this object.
+    search: bool,
+    /// The CLI has batch-create/batch-update/batch-read.
+    batch: bool,
+    /// The CLI has `merge`.
+    merge: bool,
+    /// `create` accepts `--associate`.
+    associate: bool,
 }
 
 const OBJECTS: &[ObjectDesc] = &[
@@ -56,42 +70,70 @@ const OBJECTS: &[ObjectDesc] = &[
         cli: "contacts",
         tool: "contacts",
         noun: "contact",
+        search: true,
+        batch: true,
+        merge: true,
+        associate: true,
     },
     ObjectDesc {
         cli: "companies",
         tool: "companies",
         noun: "company",
+        search: true,
+        batch: true,
+        merge: true,
+        associate: true,
     },
     ObjectDesc {
         cli: "deals",
         tool: "deals",
         noun: "deal",
+        search: true,
+        batch: true,
+        merge: true,
+        associate: true,
     },
     ObjectDesc {
         cli: "tickets",
         tool: "tickets",
         noun: "ticket",
+        search: true,
+        batch: true,
+        merge: false,
+        associate: true,
     },
     ObjectDesc {
         cli: "products",
         tool: "products",
         noun: "product",
+        search: true,
+        batch: true,
+        merge: false,
+        associate: false,
     },
     ObjectDesc {
         cli: "quotes",
         tool: "quotes",
         noun: "quote",
+        search: false,
+        batch: false,
+        merge: false,
+        associate: true,
     },
     ObjectDesc {
         cli: "line-items",
         tool: "line_items",
         noun: "line item",
+        search: false,
+        batch: true,
+        merge: false,
+        associate: true,
     },
 ];
 
 /// Build the eight CRUD + search tools for a standard CRM object type.
 fn crud_tools_for(obj: &'static ObjectDesc) -> Vec<ToolSpec> {
-    vec![
+    let mut v = vec![
         ToolSpec {
             name: leak(format!("crm_{}_list", obj.tool)),
             description: leak(format!(
@@ -113,7 +155,11 @@ fn crud_tools_for(obj: &'static ObjectDesc) -> Vec<ToolSpec> {
                 "Create a new {}. Pass `properties` as a JSON object.",
                 obj.noun
             )),
-            input_schema: create_schema,
+            input_schema: if obj.associate {
+                create_schema
+            } else {
+                create_schema_no_associate
+            },
             build_argv: create_argv_for(obj.cli),
         },
         ToolSpec {
@@ -131,7 +177,9 @@ fn crud_tools_for(obj: &'static ObjectDesc) -> Vec<ToolSpec> {
             input_schema: delete_schema,
             build_argv: delete_argv_for(obj.cli),
         },
-        ToolSpec {
+    ];
+    if obj.search {
+        v.push(ToolSpec {
             name: leak(format!("crm_{}_search", obj.tool)),
             description: leak(format!(
                 "Search {}s. Use `query` for simple searches or `filter_groups` (JSON) for complex filters.",
@@ -139,8 +187,49 @@ fn crud_tools_for(obj: &'static ObjectDesc) -> Vec<ToolSpec> {
             )),
             input_schema: search_schema,
             build_argv: search_argv_for(obj.cli),
-        },
-    ]
+        });
+    }
+    if obj.batch {
+        v.push(ToolSpec {
+            name: leak(format!("crm_{}_batch_create", obj.tool)),
+            description: leak(format!(
+                "Create many {}s. `inputs` is an array of {{\"properties\": {{...}}}}; any size, sent in chunks of 100. Returns a per-chunk report; partial failures set isError.",
+                obj.noun
+            )),
+            input_schema: batch_write_schema,
+            build_argv: batch_create_argv_for(obj.cli),
+        });
+        v.push(ToolSpec {
+            name: leak(format!("crm_{}_batch_update", obj.tool)),
+            description: leak(format!(
+                "Update many {}s. `inputs` is an array of {{\"id\": ..., \"properties\": {{...}}}}; sent in chunks of 100.",
+                obj.noun
+            )),
+            input_schema: batch_write_schema,
+            build_argv: batch_update_argv_for(obj.cli),
+        });
+        v.push(ToolSpec {
+            name: leak(format!("crm_{}_batch_read", obj.tool)),
+            description: leak(format!(
+                "Read many {}s by ID (any number; requested in chunks of 100).",
+                obj.noun
+            )),
+            input_schema: batch_read_schema,
+            build_argv: batch_read_argv_for(obj.cli),
+        });
+    }
+    if obj.merge {
+        v.push(ToolSpec {
+            name: leak(format!("crm_{}_merge", obj.tool)),
+            description: leak(format!(
+                "Merge the {} `secondary` into `primary` (irreversible).",
+                obj.noun
+            )),
+            input_schema: merge_schema,
+            build_argv: merge_argv_for(obj.cli),
+        });
+    }
+    v
 }
 
 // ---- Schemas (returned as `fn()` pointers, so closures aren't allowed). ----
@@ -149,10 +238,11 @@ fn list_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
+            "limit": {"type": "integer", "minimum": 1, "default": 10, "description": "Maximum results; above 100 fetches several pages"},
             "after": {"type": "string", "description": "Pagination cursor from previous response"},
             "properties": {"type": "array", "items": {"type": "string"}, "description": "Extra property names to include"},
-            "archived": {"type": "boolean", "default": false}
+            "archived": {"type": "boolean", "default": false},
+            "all": {"type": "boolean", "default": false, "description": "Follow cursors and return every record"}
         },
         "additionalProperties": false
     })
@@ -176,7 +266,57 @@ fn create_schema() -> Value {
         "required": ["properties"],
         "properties": {
             "properties": {"type": "object", "description": "Property name-value map"},
-            "associate": {"type": "array", "items": {"type": "string"}, "description": "`type:id` pairs"}
+            "associate": {"type": "array", "items": {"type": "string"}, "description": "`type:id` pairs"},
+            "dry_run": {"type": "boolean", "default": false, "description": "Return the request(s) that would be sent without sending them"}
+        },
+        "additionalProperties": false
+    })
+}
+
+fn create_schema_no_associate() -> Value {
+    json!({
+        "type": "object",
+        "required": ["properties"],
+        "properties": {
+            "properties": {"type": "object", "description": "Property name-value map"},
+            "dry_run": {"type": "boolean", "default": false, "description": "Return the request(s) that would be sent without sending them"}
+        },
+        "additionalProperties": false
+    })
+}
+
+fn batch_write_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["inputs"],
+        "properties": {
+            "inputs": {"type": "array", "items": {"type": "object"}, "description": "Batch inputs"},
+            "dry_run": {"type": "boolean", "default": false, "description": "Return the request(s) that would be sent without sending them"}
+        },
+        "additionalProperties": false
+    })
+}
+
+fn batch_read_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["ids"],
+        "properties": {
+            "ids": {"type": "array", "items": {"type": "string"}},
+            "properties": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": false
+    })
+}
+
+fn merge_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["primary", "secondary"],
+        "properties": {
+            "primary": {"type": "string", "description": "ID of the record to keep"},
+            "secondary": {"type": "string", "description": "ID of the record merged into primary"},
+            "dry_run": {"type": "boolean", "default": false, "description": "Return the request(s) that would be sent without sending them"}
         },
         "additionalProperties": false
     })
@@ -188,7 +328,8 @@ fn update_schema() -> Value {
         "required": ["id", "properties"],
         "properties": {
             "id": {"type": "string"},
-            "properties": {"type": "object"}
+            "properties": {"type": "object"},
+            "dry_run": {"type": "boolean", "default": false, "description": "Return the request(s) that would be sent without sending them"}
         },
         "additionalProperties": false
     })
@@ -198,7 +339,10 @@ fn delete_schema() -> Value {
     json!({
         "type": "object",
         "required": ["id"],
-        "properties": {"id": {"type": "string"}},
+        "properties": {
+            "id": {"type": "string"},
+            "dry_run": {"type": "boolean", "default": false, "description": "Return the request(s) that would be sent without sending them"}
+        },
         "additionalProperties": false
     })
 }
@@ -210,8 +354,9 @@ fn search_schema() -> Value {
             "query": {"type": "string"},
             "filter_groups": {"type": "array", "description": "HubSpot filter-groups JSON"},
             "properties": {"type": "array", "items": {"type": "string"}},
-            "limit": {"type": "integer", "default": 10},
-            "after": {"type": "string"}
+            "limit": {"type": "integer", "minimum": 1, "default": 10},
+            "after": {"type": "string"},
+            "all": {"type": "boolean", "default": false, "description": "Follow cursors (HubSpot caps search at 10,000 results)"}
         },
         "additionalProperties": false
     })
@@ -289,7 +434,11 @@ fn create_argv_impl<const I: usize>(args: &Value) -> Result<Vec<String>, String>
         "--properties".into(),
         serde_json::to_string(&props).map_err(|e| e.to_string())?,
     ];
-    if let Some(assoc) = args.get("associate").and_then(|v| v.as_array()) {
+    if let Some(assoc) = args
+        .get("associate")
+        .and_then(|v| v.as_array())
+        .filter(|_| OBJECTS[I].associate)
+    {
         for a in assoc {
             if let Some(s) = a.as_str() {
                 argv.push("--associate".into());
@@ -360,7 +509,87 @@ fn search_argv_impl<const I: usize>(args: &Value) -> Result<Vec<String>, String>
         argv.push("--after".into());
         argv.push(a.into());
     }
+    if flag(args, "all") {
+        argv.push("--all".into());
+    }
     Ok(argv)
+}
+
+fn batch_create_argv_for(cli: &'static str) -> fn(&Value) -> Result<Vec<String>, String> {
+    dispatch_by_cli!(cli, batch_create_argv_impl)
+}
+
+fn batch_create_argv_impl<const I: usize>(args: &Value) -> Result<Vec<String>, String> {
+    batch_write_argv(CLI_SLUGS[I], "batch-create", args)
+}
+
+fn batch_update_argv_for(cli: &'static str) -> fn(&Value) -> Result<Vec<String>, String> {
+    dispatch_by_cli!(cli, batch_update_argv_impl)
+}
+
+fn batch_update_argv_impl<const I: usize>(args: &Value) -> Result<Vec<String>, String> {
+    batch_write_argv(CLI_SLUGS[I], "batch-update", args)
+}
+
+fn batch_write_argv(cli: &str, op: &str, args: &Value) -> Result<Vec<String>, String> {
+    let inputs = args
+        .get("inputs")
+        .filter(|v| v.is_array())
+        .ok_or_else(|| "missing array argument `inputs`".to_string())?;
+    Ok(vec![
+        "crm".into(),
+        cli.into(),
+        op.into(),
+        "--inputs".into(),
+        serde_json::to_string(inputs).map_err(|e| e.to_string())?,
+    ])
+}
+
+fn batch_read_argv_for(cli: &'static str) -> fn(&Value) -> Result<Vec<String>, String> {
+    dispatch_by_cli!(cli, batch_read_argv_impl)
+}
+
+fn batch_read_argv_impl<const I: usize>(args: &Value) -> Result<Vec<String>, String> {
+    let ids = args
+        .get("ids")
+        .and_then(|v| v.as_array())
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| "missing non-empty array argument `ids`".to_string())?;
+    let mut argv = vec![
+        "crm".into(),
+        CLI_SLUGS[I].into(),
+        "batch-read".into(),
+        "--ids".into(),
+        join_csv(ids),
+    ];
+    if let Some(props) = args.get("properties").and_then(|v| v.as_array()) {
+        if !props.is_empty() {
+            argv.push("--properties".into());
+            argv.push(join_csv(props));
+        }
+    }
+    Ok(argv)
+}
+
+fn merge_argv_for(cli: &'static str) -> fn(&Value) -> Result<Vec<String>, String> {
+    dispatch_by_cli!(cli, merge_argv_impl)
+}
+
+fn merge_argv_impl<const I: usize>(args: &Value) -> Result<Vec<String>, String> {
+    Ok(vec![
+        "crm".into(),
+        CLI_SLUGS[I].into(),
+        "merge".into(),
+        "--primary".into(),
+        require_str(args, "primary")?,
+        "--secondary".into(),
+        require_str(args, "secondary")?,
+    ])
+}
+
+/// Boolean argument, defaulting to false.
+fn flag(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 fn append_list_args(args: &Value, argv: &mut Vec<String>) {
@@ -378,12 +607,11 @@ fn append_list_args(args: &Value, argv: &mut Vec<String>) {
             argv.push(join_csv(props));
         }
     }
-    if args
-        .get("archived")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
+    if flag(args, "archived") {
         argv.push("--archived".into());
+    }
+    if flag(args, "all") {
+        argv.push("--all".into());
     }
 }
 
@@ -392,9 +620,21 @@ fn append_list_args(args: &Value, argv: &mut Vec<String>) {
 fn auth_tools() -> Vec<ToolSpec> {
     vec![ToolSpec {
         name: "auth_status",
-        description: "Return whether a HubSpot access token is configured for the active profile.",
-        input_schema: || json!({"type": "object", "properties": {}, "additionalProperties": false}),
-        build_argv: |_| Ok(vec!["auth".into(), "status".into()]),
+        description: "Report where the access token comes from and verify it with HubSpot (returns account details). Set `offline` to skip the API call.",
+        input_schema: || {
+            json!({
+                "type": "object",
+                "properties": {"offline": {"type": "boolean", "default": false}},
+                "additionalProperties": false
+            })
+        },
+        build_argv: |args| {
+            let mut argv = vec!["auth".to_string(), "status".to_string()];
+            if flag(args, "offline") {
+                argv.push("--offline".into());
+            }
+            Ok(argv)
+        },
     }]
 }
 
@@ -425,18 +665,25 @@ fn discover_tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "discover_associations",
-            description: "List association types available for a given object type.",
+            description: "List association types (labels and type IDs) between two object types.",
             input_schema: || {
                 json!({
                     "type": "object",
-                    "required": ["object"],
-                    "properties": {"object": {"type": "string"}},
+                    "required": ["from_object_type", "to_object_type"],
+                    "properties": {
+                        "from_object_type": {"type": "string", "description": "e.g. contacts"},
+                        "to_object_type": {"type": "string", "description": "e.g. companies"}
+                    },
                     "additionalProperties": false
                 })
             },
             build_argv: |args| {
-                let o = require_str(args, "object")?;
-                Ok(vec!["discover".into(), "associations".into(), o])
+                Ok(vec![
+                    "discover".into(),
+                    "associations".into(),
+                    require_str(args, "from_object_type")?,
+                    require_str(args, "to_object_type")?,
+                ])
             },
         },
         ToolSpec {
@@ -631,7 +878,7 @@ fn association_tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "crm_associations_create",
-            description: "Create an association between two CRM objects.",
+            description: "Create an association between two CRM objects. Without `association_type` HubSpot's default association is used.",
             input_schema: || {
                 json!({
                     "type": "object",
@@ -640,7 +887,9 @@ fn association_tools() -> Vec<ToolSpec> {
                         "from_type": {"type": "string"},
                         "from_id": {"type": "string"},
                         "to_type": {"type": "string"},
-                        "to_id": {"type": "string"}
+                        "to_id": {"type": "string"},
+                        "association_type": {"type": "string", "description": "Type ID (HubSpot-defined) or CATEGORY:ID, e.g. USER_DEFINED:12"},
+                        "dry_run": {"type": "boolean", "default": false, "description": "Return the request(s) that would be sent without sending them"}
                     },
                     "additionalProperties": false
                 })
@@ -650,7 +899,7 @@ fn association_tools() -> Vec<ToolSpec> {
                 let fi = require_str(args, "from_id")?;
                 let tt = require_str(args, "to_type")?;
                 let ti = require_str(args, "to_id")?;
-                Ok(vec![
+                let mut argv = vec![
                     "crm".into(),
                     "associations".into(),
                     "create".into(),
@@ -658,7 +907,12 @@ fn association_tools() -> Vec<ToolSpec> {
                     fi,
                     tt,
                     ti,
-                ])
+                ];
+                if let Some(t) = args.get("association_type").and_then(|v| v.as_str()) {
+                    argv.push("--association-type".into());
+                    argv.push(t.into());
+                }
+                Ok(argv)
             },
         },
         ToolSpec {
@@ -905,6 +1159,65 @@ fn leak(s: String) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every tool's argv must parse with the real CLI definition, so MCP
+    /// and CLI cannot drift apart.
+    #[test]
+    fn every_tool_builds_argv_the_cli_accepts() {
+        use clap::Parser;
+        let sample = json!({
+            "id": "1",
+            "properties": {"email": "a@example.com"},
+            "inputs": [{"id": "1", "properties": {"email": "a@example.com"}}],
+            "ids": ["1", "2"],
+            "primary": "1",
+            "secondary": "2",
+            "object": "contacts",
+            "object_type": "p_custom",
+            "type": "p_custom",
+            "from_type": "contacts",
+            "from_id": "1",
+            "to_type": "companies",
+            "to_id": "2",
+            "association_type": "USER_DEFINED:5",
+            "from_object_type": "contacts",
+            "from_object_id": "1",
+            "to_object_type": "companies",
+            "to_object_id": "2",
+            "pipeline_id": "default",
+            "property_name": "email",
+            "query": "x",
+            "all": true,
+            "offline": true
+        });
+        let mut failures = Vec::new();
+        for tool in all_tools() {
+            let argv = match (tool.build_argv)(&sample) {
+                Ok(a) => a,
+                Err(e) => {
+                    failures.push(format!("{}: {}", tool.name, e));
+                    continue;
+                }
+            };
+            let mut full = vec!["hubspot".to_string(), "--output".into(), "json".into()];
+            full.extend(argv);
+            if let Err(e) = crate::cli::Cli::try_parse_from(&full) {
+                failures.push(format!("{}: {:?}: {}", tool.name, full, e));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn tool_set_matches_cli_capabilities() {
+        let names: Vec<&str> = all_tools().iter().map(|t| t.name).collect();
+        assert!(names.contains(&"crm_contacts_search"));
+        assert!(!names.contains(&"crm_quotes_search"));
+        assert!(!names.contains(&"crm_line_items_search"));
+        assert!(names.contains(&"crm_contacts_batch_create"));
+        assert!(names.contains(&"crm_deals_merge"));
+        assert!(!names.contains(&"crm_quotes_batch_create"));
+    }
 
     #[test]
     fn test_object_slugs_in_sync() {
