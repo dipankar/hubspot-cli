@@ -55,11 +55,13 @@ Follow conventional commits where possible:
 ## Release Process
 
 Releases are automated via GitHub Actions:
-1. Update `Cargo.toml` and `package.json` versions (keep them in sync)
+1. Update the version in `Cargo.toml`
 2. Update `CHANGELOG.md`
 3. Tag: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`
 4. Push tag: `git push origin vX.Y.Z`
-5. The release workflow builds, tests, and publishes to GitHub Releases, crates.io, and npm
+5. The release workflow builds, tests, and publishes to GitHub Releases and crates.io
+
+This project is not published to npm (the `hubspot-cli` npm name belongs to another project).
 
 ## Security
 
