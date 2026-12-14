@@ -12,9 +12,7 @@ version = 2
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "warn"
-# async-std is discontinued but is a transitive dep of cacache (our cache library).
-# This is not a security vulnerability; we monitor for alternatives.
-ignore = [{ id = "RUSTSEC-2025-0052", reason = "transitive via cacache; not a security vuln" }]
+ignore = []
 
 [licenses]
 version = 2

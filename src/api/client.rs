@@ -117,9 +117,7 @@ impl ApiClient {
     pub async fn delete(&self, path: &str) -> Result<()> {
         let url = format!("{}{}", self.base_url, path);
         let response = self
-            .send_with_retry(|token| {
-                self.client.delete(&url).bearer_auth(token.expose_secret())
-            })
+            .send_with_retry(|token| self.client.delete(&url).bearer_auth(token.expose_secret()))
             .await?;
 
         if response.status().is_success() {

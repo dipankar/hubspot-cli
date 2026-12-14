@@ -43,7 +43,9 @@ dotenvy = "0.15"
 toml = "0.8"
 
 # Caching
-cacache = "13"
+# tokio runtime (the CLI already runs on tokio); avoids the unmaintained
+# async-std stack and the mmap feature (memmap2 0.5 is flagged unsound).
+cacache = { version = "13", default-features = false, features = ["tokio-runtime"] }
 
 # Rate Limiting
 governor = "0.8"
@@ -54,7 +56,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Utilities
-chrono = { version = "0.4", features = ["serde"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 secrecy = { version = "0.10", features = ["serde"] }
