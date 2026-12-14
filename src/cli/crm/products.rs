@@ -152,7 +152,7 @@ pub struct ProductCreateArgs {
     pub description: Option<String>,
 
     /// Unit price (as string, e.g., "99.99").
-    #[arg(short, long, help = "Price")]
+    #[arg(long, help = "Price")]
     pub price: Option<String>,
 
     /// SKU/product code.
@@ -188,7 +188,7 @@ pub struct ProductUpdateArgs {
     pub description: Option<String>,
 
     /// Unit price.
-    #[arg(short, long, help = "Price")]
+    #[arg(long, help = "Price")]
     pub price: Option<String>,
 
     /// SKU/product code.
@@ -216,7 +216,7 @@ pub struct ProductDeleteArgs {
 #[derive(Debug, Args)]
 pub struct ProductSearchArgs {
     /// Search query string.
-    #[arg(short, long, help = "Search query")]
+    #[arg(short = 'Q', long, help = "Search query")]
     pub query: Option<String>,
 
     /// Filter groups as JSON.

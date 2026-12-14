@@ -419,7 +419,7 @@ pub struct SearchArgs {
     ///   - Multiple: "firstname:John AND company:Acme"
     ///
     /// For complex filters, use --filter-groups with JSON.
-    #[arg(short, long, help = "Search query")]
+    #[arg(short = 'Q', long, help = "Search query")]
     pub query: Option<String>,
 
     /// Filter groups as JSON for complex queries.

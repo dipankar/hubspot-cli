@@ -150,3 +150,29 @@ pub enum Command {
     ///   Register w/ Code:     hubspot mcp install --client claude-code
     Mcp(McpCommand),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::{CommandFactory, Parser};
+
+    /// Clap validates every subcommand's arguments (e.g. duplicate short
+    /// flags) only in debug builds and only when that subcommand runs.
+    /// This checks the whole tree at once.
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parses_list_all_and_search_query() {
+        let cli = Cli::try_parse_from(["hubspot", "crm", "contacts", "list", "--all"]).unwrap();
+        assert!(matches!(cli.command, Command::Crm(_)));
+        Cli::try_parse_from([
+            "hubspot", "-q", "crm", "deals", "search", "-Q", "acme", "--all",
+        ])
+        .unwrap();
+        Cli::try_parse_from(["hubspot", "crm", "contacts", "batch-read", "--ids", "1,2,3"])
+            .unwrap();
+    }
+}

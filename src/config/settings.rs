@@ -312,9 +312,12 @@ impl Settings {
             })
     }
 
-    /// Get the default config file path.
+    /// Get the config file path (`HUBSPOT_CONFIG_FILE` overrides the default).
     pub fn config_file() -> PathBuf {
-        Self::config_dir().join("config.toml")
+        match std::env::var_os("HUBSPOT_CONFIG_FILE") {
+            Some(p) if !p.is_empty() => PathBuf::from(p),
+            _ => Self::config_dir().join("config.toml"),
+        }
     }
 }
 

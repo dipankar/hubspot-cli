@@ -103,6 +103,18 @@ fn apply_env_overrides(settings: &mut Settings) {
             settings.api.timeout_seconds = secs;
         }
     }
+
+    if let Ok(v) = std::env::var("HUBSPOT_API_MAX_RETRIES") {
+        if let Ok(n) = v.parse() {
+            settings.api.max_retries = n;
+        }
+    }
+
+    if let Ok(v) = std::env::var("HUBSPOT_API_RETRY_DELAY_MS") {
+        if let Ok(ms) = v.parse() {
+            settings.api.retry_delay_ms = ms;
+        }
+    }
 }
 
 /// Ensure a default profile exists with environment token.

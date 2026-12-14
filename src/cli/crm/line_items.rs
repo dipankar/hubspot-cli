@@ -146,11 +146,11 @@ pub struct LineItemCreateArgs {
     pub product_id: Option<String>,
 
     /// Quantity of units.
-    #[arg(short, long, default_value = "1", help = "Quantity")]
+    #[arg(long, default_value = "1", help = "Quantity")]
     pub quantity: String,
 
     /// Unit price.
-    #[arg(short, long, help = "Price per unit")]
+    #[arg(long, help = "Price per unit")]
     pub price: Option<String>,
 
     /// Description.
@@ -186,11 +186,11 @@ pub struct LineItemUpdateArgs {
     pub name: Option<String>,
 
     /// Quantity of units.
-    #[arg(short, long, help = "Quantity")]
+    #[arg(long, help = "Quantity")]
     pub quantity: Option<String>,
 
     /// Unit price.
-    #[arg(short, long, help = "Price per unit")]
+    #[arg(long, help = "Price per unit")]
     pub price: Option<String>,
 
     /// Discount percentage.

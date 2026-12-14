@@ -233,7 +233,7 @@ pub struct DealDeleteArgs {
 #[derive(Debug, Args)]
 pub struct DealSearchArgs {
     /// Search query string.
-    #[arg(short, long, help = "Search query")]
+    #[arg(short = 'Q', long, help = "Search query")]
     pub query: Option<String>,
 
     /// Filter groups as JSON.

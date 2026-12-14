@@ -8,8 +8,11 @@ use std::collections::HashMap;
 #[serde(rename_all = "camelCase")]
 pub struct CrmObject {
     pub id: String,
+    #[serde(default)]
     pub properties: HashMap<String, Option<String>>,
+    #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
     pub updated_at: String,
     #[serde(default)]
     pub archived: bool,
@@ -191,6 +194,7 @@ pub struct PropertyOption {
 #[serde(rename_all = "camelCase")]
 pub struct Owner {
     pub id: String,
+    #[serde(default)]
     pub email: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_name: Option<String>,
