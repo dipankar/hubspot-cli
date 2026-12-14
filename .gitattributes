@@ -1,0 +1,2 @@
+# Keep LF so embedded skill files (include_str!) are identical on Windows
+* text=auto eol=lf
