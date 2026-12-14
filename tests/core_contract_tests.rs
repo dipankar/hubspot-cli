@@ -594,7 +594,10 @@ async fn token_set_from_stdin_writes_private_config_and_env_wins() {
 
     let out = hubspot_with_config(&server, &config)
         .args(["auth", "token", "--set", "-"])
-        .write_stdin(concat!("pat-na1-", "11111111-2222-3333-4444-555555555555\n"))
+        .write_stdin(concat!(
+            "pat-na1-",
+            "11111111-2222-3333-4444-555555555555\n"
+        ))
         .output()
         .unwrap();
     assert!(
