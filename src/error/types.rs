@@ -47,12 +47,19 @@ impl From<&HubspotError> for ExitCode {
                 ApiError::NotFound { .. } => ExitCode::NotFoundError,
                 ApiError::BadRequest { .. } => ExitCode::ValidationError,
                 ApiError::ServerError { .. } => ExitCode::ServerError,
+                ApiError::Conflict { .. } => ExitCode::ValidationError,
                 ApiError::NetworkError { .. } => ExitCode::NetworkError,
                 ApiError::Timeout { .. } => ExitCode::TimeoutError,
+                ApiError::UnexpectedStatus { .. } | ApiError::InvalidResponse { .. } => {
+                    ExitCode::GeneralError
+                }
             },
             HubspotError::Validation(_) => ExitCode::ValidationError,
             HubspotError::Cache(_) => ExitCode::GeneralError,
             HubspotError::Io(_) => ExitCode::GeneralError,
+            HubspotError::PartialFailure { .. } => ExitCode::GeneralError,
+            HubspotError::Aborted { .. } => ExitCode::GeneralError,
+            HubspotError::DryRun(_) => ExitCode::Success,
         }
     }
 }
@@ -77,6 +84,35 @@ pub enum HubspotError {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// Some items of a multi-request operation (e.g. a chunked batch) failed.
+    /// The per-item report has already been written to stdout.
+    #[error("{message}")]
+    PartialFailure {
+        message: String,
+        failed: usize,
+        total: usize,
+    },
+
+    /// The user declined an interactive confirmation.
+    #[error("{message}")]
+    Aborted { message: String },
+
+    /// `--dry-run` stopped a request before it was sent. Not a failure: the
+    /// planned requests are printed and the process exits 0.
+    #[error("dry run: request not sent")]
+    DryRun(Vec<PlannedRequest>),
+}
+
+/// An HTTP request that `--dry-run` would have sent. Never contains the token.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlannedRequest {
+    pub method: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<serde_json::Value>,
 }
 
 /// Configuration-related errors.
@@ -120,6 +156,8 @@ pub enum ApiError {
         retry_after_seconds: Option<u64>,
         daily_remaining: Option<u64>,
         reset_at: Option<String>,
+        /// HubSpot's `policyName` from the 429 body (e.g. `TEN_SECONDLY_ROLLING`, `DAILY`).
+        policy: Option<String>,
     },
 
     #[error("Resource not found: {resource_type} with id '{resource_id}'")]
@@ -140,6 +178,19 @@ pub enum ApiError {
         status_code: u16,
         correlation_id: Option<String>,
     },
+
+    #[error("Conflict: {message}")]
+    Conflict { message: String },
+
+    #[error("HubSpot API returned HTTP {status_code}: {message}")]
+    UnexpectedStatus {
+        status_code: u16,
+        message: String,
+        correlation_id: Option<String>,
+    },
+
+    #[error("Unexpected response from HubSpot: {message}")]
+    InvalidResponse { message: String },
 
     #[error("Network error: {message}")]
     NetworkError { message: String },
@@ -214,6 +265,8 @@ pub enum ErrorCategory {
     NetworkError,
     ConfigurationError,
     CacheError,
+    Api,
+    General,
 }
 
 /// Retry information for retryable errors.
@@ -234,6 +287,9 @@ pub struct ErrorInfo {
     pub code: String,
     /// Human-readable error message.
     pub message: String,
+    /// The single most useful next step (same as the first suggestion).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
     /// Error category for routing.
     pub category: ErrorCategory,
     /// HTTP status code if applicable.
@@ -271,9 +327,56 @@ impl ErrorResponse {
             HubspotError::Api(e) => Self::from_api_error(e),
             HubspotError::Validation(e) => Self::from_validation_error(e),
             HubspotError::Cache(e) => Self::from_cache_error(e),
+            HubspotError::PartialFailure {
+                message,
+                failed,
+                total,
+            } => ErrorInfo {
+                code: "PARTIAL_FAILURE".to_string(),
+                message: message.clone(),
+                hint: None,
+                category: ErrorCategory::Api,
+                http_status: None,
+                request_id: None,
+                suggestions: vec![
+                    format!(
+                        "{} of {} inputs failed; see the per-item report on stdout",
+                        failed, total
+                    ),
+                    "Re-run only the failed inputs after fixing them".to_string(),
+                ],
+                docs_url: None,
+                retry: None,
+                field_errors: None,
+            },
+            HubspotError::Aborted { message } => ErrorInfo {
+                code: "ABORTED".to_string(),
+                message: message.clone(),
+                hint: None,
+                category: ErrorCategory::General,
+                http_status: None,
+                request_id: None,
+                suggestions: vec!["Pass --yes to skip the confirmation prompt".to_string()],
+                docs_url: None,
+                retry: None,
+                field_errors: None,
+            },
+            HubspotError::DryRun(_) => ErrorInfo {
+                code: "DRY_RUN".to_string(),
+                message: error.to_string(),
+                hint: None,
+                category: ErrorCategory::General,
+                http_status: None,
+                request_id: None,
+                suggestions: vec![],
+                docs_url: None,
+                retry: None,
+                field_errors: None,
+            },
             HubspotError::Io(e) => ErrorInfo {
                 code: "IO_ERROR".to_string(),
                 message: e.to_string(),
+                hint: None,
                 category: ErrorCategory::ServerError,
                 http_status: None,
                 request_id: None,
@@ -288,6 +391,11 @@ impl ErrorResponse {
             },
         };
 
+        let mut info = info;
+        if info.hint.is_none() {
+            info.hint = info.suggestions.first().cloned();
+        }
+
         Self {
             success: false,
             error: info,
@@ -299,6 +407,7 @@ impl ErrorResponse {
             ConfigError::NotFound { path } => ErrorInfo {
                 code: "CONFIG_NOT_FOUND".to_string(),
                 message: format!("Configuration file not found: {}", path),
+                hint: None,
                 category: ErrorCategory::ConfigurationError,
                 http_status: None,
                 request_id: None,
@@ -317,6 +426,7 @@ impl ErrorResponse {
             } => ErrorInfo {
                 code: "CONFIG_INVALID".to_string(),
                 message: message.clone(),
+                hint: None,
                 category: ErrorCategory::ConfigurationError,
                 http_status: None,
                 request_id: None,
@@ -328,6 +438,7 @@ impl ErrorResponse {
             ConfigError::ParseError { message } => ErrorInfo {
                 code: "CONFIG_PARSE_ERROR".to_string(),
                 message: message.clone(),
+                hint: None,
                 category: ErrorCategory::ConfigurationError,
                 http_status: None,
                 request_id: None,
@@ -342,6 +453,7 @@ impl ErrorResponse {
             ConfigError::ProfileNotFound { profile } => ErrorInfo {
                 code: "PROFILE_NOT_FOUND".to_string(),
                 message: format!("Profile '{}' not found", profile),
+                hint: None,
                 category: ErrorCategory::ConfigurationError,
                 http_status: None,
                 request_id: None,
@@ -361,6 +473,7 @@ impl ErrorResponse {
             AuthError::NoCredentials { suggestion } => ErrorInfo {
                 code: "NO_CREDENTIALS".to_string(),
                 message: "No credentials configured".to_string(),
+                hint: None,
                 category: ErrorCategory::Authentication,
                 http_status: Some(401),
                 request_id: None,
@@ -377,6 +490,7 @@ impl ErrorResponse {
             AuthError::InvalidToken { suggestion } => ErrorInfo {
                 code: "INVALID_TOKEN".to_string(),
                 message: "Invalid or expired access token".to_string(),
+                hint: None,
                 category: ErrorCategory::Authentication,
                 http_status: Some(401),
                 request_id: None,
@@ -396,6 +510,7 @@ impl ErrorResponse {
             } => ErrorInfo {
                 code: "INSUFFICIENT_SCOPE".to_string(),
                 message: "Your access token lacks required permissions".to_string(),
+                hint: None,
                 category: ErrorCategory::Authorization,
                 http_status: Some(403),
                 request_id: None,
@@ -418,8 +533,16 @@ impl ErrorResponse {
                 retry_after_seconds,
                 daily_remaining,
                 reset_at: _,
+                policy,
             } => {
+                let daily = policy.as_deref() == Some("DAILY");
                 let mut suggestions = vec![];
+                if daily {
+                    suggestions.push(
+                        "The daily API limit is exhausted; it resets at midnight in the account's time zone"
+                            .to_string(),
+                    );
+                }
                 if let Some(seconds) = retry_after_seconds {
                     suggestions.push(format!("Wait {} seconds before retrying", seconds));
                 }
@@ -433,7 +556,11 @@ impl ErrorResponse {
 
                 ErrorInfo {
                     code: "RATE_LIMIT_EXCEEDED".to_string(),
-                    message: "API rate limit exceeded".to_string(),
+                    message: match policy {
+                        Some(p) => format!("API rate limit exceeded ({})", p),
+                        None => "API rate limit exceeded".to_string(),
+                    },
+                    hint: None,
                     category: ErrorCategory::RateLimit,
                     http_status: Some(429),
                     request_id: None,
@@ -442,7 +569,7 @@ impl ErrorResponse {
                         "https://developers.hubspot.com/docs/api/usage-details".to_string(),
                     ),
                     retry: Some(RetryInfo {
-                        retryable: true,
+                        retryable: !daily,
                         retry_after_seconds: *retry_after_seconds,
                         max_retries: Some(3),
                     }),
@@ -455,6 +582,7 @@ impl ErrorResponse {
             } => ErrorInfo {
                 code: "NOT_FOUND".to_string(),
                 message: format!("{} with id '{}' not found", resource_type, resource_id),
+                hint: None,
                 category: ErrorCategory::NotFound,
                 http_status: Some(404),
                 request_id: None,
@@ -476,6 +604,7 @@ impl ErrorResponse {
             } => ErrorInfo {
                 code: "BAD_REQUEST".to_string(),
                 message: message.clone(),
+                hint: None,
                 category: ErrorCategory::Validation,
                 http_status: Some(400),
                 request_id: None,
@@ -501,6 +630,7 @@ impl ErrorResponse {
                 ErrorInfo {
                     code: "SERVER_ERROR".to_string(),
                     message: message.clone(),
+                    hint: None,
                     category: ErrorCategory::ServerError,
                     http_status: Some(*status_code),
                     request_id: correlation_id.clone(),
@@ -514,9 +644,62 @@ impl ErrorResponse {
                     field_errors: None,
                 }
             }
+            ApiError::Conflict { message } => ErrorInfo {
+                code: "CONFLICT".to_string(),
+                message: message.clone(),
+                hint: None,
+                category: ErrorCategory::Validation,
+                http_status: Some(409),
+                request_id: None,
+                suggestions: vec![
+                    "The record conflicts with an existing one (for example a duplicate unique property such as email)".to_string(),
+                    "Search for the existing record and update it instead".to_string(),
+                ],
+                docs_url: None,
+                retry: None,
+                field_errors: None,
+            },
+            ApiError::UnexpectedStatus {
+                status_code,
+                message,
+                correlation_id,
+            } => {
+                let mut suggestions =
+                    vec!["Check the command arguments against the HubSpot API docs".to_string()];
+                if let Some(id) = correlation_id {
+                    suggestions.push(format!("Reference correlation ID for support: {}", id));
+                }
+                ErrorInfo {
+                    code: "API_ERROR".to_string(),
+                    message: message.clone(),
+                    hint: None,
+                    category: ErrorCategory::Api,
+                    http_status: Some(*status_code),
+                    request_id: correlation_id.clone(),
+                    suggestions,
+                    docs_url: None,
+                    retry: None,
+                    field_errors: None,
+                }
+            }
+            ApiError::InvalidResponse { message } => ErrorInfo {
+                code: "INVALID_RESPONSE".to_string(),
+                message: message.clone(),
+                hint: None,
+                category: ErrorCategory::Api,
+                http_status: None,
+                request_id: None,
+                suggestions: vec![
+                    "The API response did not match the expected shape; re-run with RUST_LOG=debug for details".to_string(),
+                ],
+                docs_url: None,
+                retry: None,
+                field_errors: None,
+            },
             ApiError::NetworkError { message } => ErrorInfo {
                 code: "NETWORK_ERROR".to_string(),
                 message: message.clone(),
+                hint: None,
                 category: ErrorCategory::NetworkError,
                 http_status: None,
                 request_id: None,
@@ -536,6 +719,7 @@ impl ErrorResponse {
             ApiError::Timeout { timeout_seconds } => ErrorInfo {
                 code: "TIMEOUT".to_string(),
                 message: format!("Request timed out after {} seconds", timeout_seconds),
+                hint: None,
                 category: ErrorCategory::NetworkError,
                 http_status: Some(408),
                 request_id: None,
@@ -565,6 +749,7 @@ impl ErrorResponse {
             } => ErrorInfo {
                 code: "INVALID_ARGUMENT".to_string(),
                 message: format!("Invalid argument '{}': {}", argument, message),
+                hint: None,
                 category: ErrorCategory::Validation,
                 http_status: None,
                 request_id: None,
@@ -579,6 +764,7 @@ impl ErrorResponse {
             } => ErrorInfo {
                 code: "MISSING_ARGUMENT".to_string(),
                 message: format!("Missing required argument: {}", argument),
+                hint: None,
                 category: ErrorCategory::Validation,
                 http_status: None,
                 request_id: None,
@@ -603,6 +789,7 @@ impl ErrorResponse {
                 ErrorInfo {
                     code: "INVALID_JSON".to_string(),
                     message: msg,
+                    hint: None,
                     category: ErrorCategory::Validation,
                     http_status: None,
                     request_id: None,
@@ -621,6 +808,7 @@ impl ErrorResponse {
             } => ErrorInfo {
                 code: "INVALID_PROPERTY".to_string(),
                 message: format!("Invalid property: {}", property),
+                hint: None,
                 category: ErrorCategory::Validation,
                 http_status: None,
                 request_id: None,
@@ -648,6 +836,7 @@ impl ErrorResponse {
         ErrorInfo {
             code: "CACHE_ERROR".to_string(),
             message,
+            hint: None,
             category: ErrorCategory::CacheError,
             http_status: None,
             request_id: None,
@@ -665,10 +854,25 @@ impl ErrorResponse {
         }
     }
 
-    /// Output the error as JSON to stderr.
+    /// Output the error as pretty-printed JSON to stderr.
     pub fn print_json(&self) {
         if let Ok(json) = serde_json::to_string_pretty(self) {
             eprintln!("{}", json);
+        }
+    }
+
+    /// Output the error as a single-line JSON object to stderr.
+    pub fn print_json_compact(&self) {
+        if let Ok(json) = serde_json::to_string(self) {
+            eprintln!("{}", json);
+        }
+    }
+
+    /// Output the error as plain text to stderr (table/csv modes).
+    pub fn print_text(&self) {
+        eprintln!("Error [{}]: {}", self.error.code, self.error.message);
+        if let Some(hint) = &self.error.hint {
+            eprintln!("Hint: {}", hint);
         }
     }
 }
@@ -739,6 +943,7 @@ mod tests {
             retry_after_seconds: Some(60),
             daily_remaining: Some(100),
             reset_at: None,
+            policy: None,
         });
         assert_eq!(ExitCode::from(&error), ExitCode::RateLimitError);
 
@@ -758,6 +963,48 @@ mod tests {
             timeout_seconds: 30,
         });
         assert_eq!(ExitCode::from(&error), ExitCode::TimeoutError);
+
+        let error = HubspotError::Api(ApiError::Conflict {
+            message: "exists".to_string(),
+        });
+        assert_eq!(ExitCode::from(&error), ExitCode::ValidationError);
+
+        let error = HubspotError::Api(ApiError::UnexpectedStatus {
+            status_code: 405,
+            message: "nope".to_string(),
+            correlation_id: None,
+        });
+        assert_eq!(ExitCode::from(&error), ExitCode::GeneralError);
+
+        let error = HubspotError::DryRun(vec![]);
+        assert_eq!(ExitCode::from(&error), ExitCode::Success);
+
+        let error = HubspotError::PartialFailure {
+            message: "1 failed".to_string(),
+            failed: 1,
+            total: 2,
+        };
+        assert_eq!(ExitCode::from(&error), ExitCode::GeneralError);
+    }
+
+    #[test]
+    fn test_error_response_has_hint_and_daily_policy() {
+        let error = HubspotError::Api(ApiError::RateLimitExceeded {
+            retry_after_seconds: None,
+            daily_remaining: Some(0),
+            reset_at: None,
+            policy: Some("DAILY".to_string()),
+        });
+        let response = ErrorResponse::from_error(&error);
+        assert!(response.error.hint.is_some());
+        assert_eq!(
+            response.error.hint.as_ref(),
+            response.error.suggestions.first()
+        );
+        assert!(!response.error.retry.as_ref().unwrap().retryable);
+        let json = serde_json::to_value(&response).unwrap();
+        assert_eq!(json["error"]["code"], "RATE_LIMIT_EXCEEDED");
+        assert!(json["error"]["hint"].is_string());
     }
 
     #[test]
@@ -766,6 +1013,7 @@ mod tests {
             retry_after_seconds: Some(60),
             daily_remaining: Some(500),
             reset_at: Some("2024-01-01T00:00:00Z".to_string()),
+            policy: None,
         });
 
         let response = ErrorResponse::from_error(&error);
@@ -908,6 +1156,7 @@ mod tests {
         let info = ErrorInfo {
             code: "TEST_ERROR".to_string(),
             message: "Test message".to_string(),
+            hint: None,
             category: ErrorCategory::Validation,
             http_status: Some(400),
             request_id: None,

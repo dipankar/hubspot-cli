@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use clap::Parser;
 
+use crate::api::crm::{parse_batch_inputs, BatchOp, CrmObjectApi};
 use crate::api::ApiClient;
 use crate::auth::PrivateTokenAuth;
 use crate::cache::CacheManager;
@@ -58,12 +59,28 @@ async fn main() -> StdExitCode {
     }
 
     // Run the CLI and handle errors
+    let output = cli.global.output;
     match run(cli).await {
         Ok(()) => StdExitCode::from(ExitCode::Success as u8),
+        Err(HubspotError::DryRun(requests)) => {
+            // --dry-run stopped a request before it was sent: report it.
+            let plan = serde_json::json!({
+                "dry_run": true,
+                "requests": requests,
+            });
+            match create_formatter(output).print_success(&plan) {
+                Ok(()) => StdExitCode::from(ExitCode::Success as u8),
+                Err(_) => StdExitCode::from(ExitCode::GeneralError as u8),
+            }
+        }
         Err(error) => {
             let exit_code = ExitCode::from(&error);
             let response = ErrorResponse::from_error(&error);
-            response.print_json();
+            match output {
+                OutputFormat::Json => response.print_json_compact(),
+                OutputFormat::JsonPretty => response.print_json(),
+                OutputFormat::Table | OutputFormat::Csv => response.print_text(),
+            }
             StdExitCode::from(exit_code as u8)
         }
     }
@@ -115,11 +132,15 @@ async fn run(cli: Cli) -> Result<()> {
     }
 
     // Create API client (only if needed)
-    let api_client = Arc::new(ApiClient::new(
-        settings.api.clone(),
-        auth.clone(),
-        cache.clone(),
-    )?);
+    let mut api_settings = settings.api.clone();
+    if let Some(url) = &profile.api_base_url {
+        if std::env::var_os("HUBSPOT_API_BASE_URL").is_none() {
+            api_settings.base_url = url.clone();
+        }
+    }
+    let api_client = Arc::new(
+        ApiClient::new(api_settings, auth.clone(), cache.clone())?.with_dry_run(cli.global.dry_run),
+    );
 
     // Dispatch to command handler
     match cli.command {
@@ -281,7 +302,6 @@ async fn handle_contacts_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::ContactsSubcommand;
     use crate::models::crm::CrmObject;
@@ -290,58 +310,20 @@ async fn handle_contacts_command(
 
     match cmd.command {
         ContactsSubcommand::List(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_contacts",
-                    "params": {
-                        "limit": args.limit,
-                        "after": args.after,
-                        "properties": args.properties,
-                        "archived": args.archived,
-                    }
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                contacts_api.list(params).await?;
-
-            let paging = response.paging.map(|p| {
-                let has_more = p.next.is_some();
-                crate::output::PagingInfo {
-                    next_cursor: p.next.map(|n| n.after),
-                    has_more,
-                    total: None,
-                }
-            });
-
-            let result = crate::output::SuccessResponse {
-                success: true,
-                data: &response.results,
-                paging,
-                metadata: None,
-            };
-
-            let json = if matches!(global.output, OutputFormat::JsonPretty) {
-                serde_json::to_string_pretty(&result)
-            } else {
-                serde_json::to_string(&result)
-            }
-            .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
-
-            println!("{}", json);
-            Ok(())
+            run_list(
+                &contacts_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_contacts",
+                global,
+                formatter,
+            )
+            .await
         }
 
         ContactsSubcommand::Get(args) => {
@@ -361,17 +343,6 @@ async fn handle_contacts_command(
 
         ContactsSubcommand::Create(args) => {
             use crate::models::crm::CreateInput;
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_contact",
-                    "email": args.email,
-                    "firstname": args.firstname,
-                    "lastname": args.lastname,
-                });
-                return formatter.print_success(&result);
-            }
 
             let mut properties = serde_json::Map::new();
 
@@ -411,21 +382,20 @@ async fn handle_contacts_command(
                 associations: None,
             };
 
+            let associations = parse_associate_flags(args.associate.as_deref())?;
             let contact: CrmObject = contacts_api.create(input).await?;
-            formatter.print_success(&contact)
+            finish_create(
+                &api_client,
+                contacts_api.object_type(),
+                contact,
+                associations,
+                formatter,
+            )
+            .await
         }
 
         ContactsSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_contact",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
 
             let mut properties = serde_json::Map::new();
 
@@ -463,14 +433,7 @@ async fn handle_contacts_command(
         }
 
         ContactsSubcommand::Delete(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_contact",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             contacts_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -481,82 +444,34 @@ async fn handle_contacts_command(
         }
 
         ContactsSubcommand::Search(args) => {
-            use crate::api::common::{FilterGroup, SearchRequest, Sort, SortDirection};
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "search_contacts",
-                    "query": args.query,
-                });
-                return formatter.print_success(&result);
-            }
-
-            let filter_groups = if let Some(fg_json) = args.filter_groups {
-                let parsed: Vec<FilterGroup> = serde_json::from_str(&fg_json).map_err(|e| {
-                    HubspotError::Validation(crate::error::ValidationError::InvalidJson {
-                        message: e.to_string(),
-                        line: None,
-                        column: None,
-                    })
-                })?;
-                Some(parsed)
-            } else {
-                None
-            };
-
-            let sorts = args.sort.map(|s| {
-                let (prop, dir) = if let Some(stripped) = s.strip_prefix('-') {
-                    (stripped.to_string(), SortDirection::Descending)
-                } else {
-                    (s, SortDirection::Ascending)
-                };
-                vec![Sort {
-                    property_name: prop,
-                    direction: dir,
-                }]
-            });
-
-            let request = SearchRequest {
-                query: args.query,
-                filter_groups,
-                sorts,
-                properties: args.properties,
-                limit: Some(args.limit),
-                after: args.after,
-            };
-
-            let response: crate::api::common::SearchResponse<CrmObject> =
-                contacts_api.search(request).await?;
-
-            let paging = response.paging.map(|p| {
-                let has_more = p.next.is_some();
-                crate::output::PagingInfo {
-                    next_cursor: p.next.map(|n| n.after),
-                    has_more,
-                    total: Some(response.total),
-                }
-            });
-
-            let result = crate::output::SuccessResponse {
-                success: true,
-                data: &response.results,
-                paging,
-                metadata: None,
-            };
-
-            let json = serde_json::to_string_pretty(&result)
-                .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
-
-            println!("{}", json);
-            Ok(())
+            handle_search_command::<CrmObject>(
+                &contacts_api,
+                args.query,
+                args.filter_groups,
+                args.properties,
+                args.limit,
+                args.after,
+                args.sort,
+                args.all,
+                global,
+                formatter,
+            )
+            .await
         }
 
-        _ => {
-            let result = serde_json::json!({
-                "message": "This contact command is not yet implemented"
-            });
-            formatter.print_success(&result)
+        ContactsSubcommand::BatchCreate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, false)?;
+            run_batch(&contacts_api, BatchOp::Create, inputs, formatter).await
+        }
+        ContactsSubcommand::BatchUpdate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, true)?;
+            run_batch(&contacts_api, BatchOp::Update, inputs, formatter).await
+        }
+        ContactsSubcommand::BatchRead(args) => {
+            run_batch_read(&contacts_api, args.ids, args.properties, formatter).await
+        }
+        ContactsSubcommand::Merge(args) => {
+            run_merge(&contacts_api, &args.primary, &args.secondary, formatter).await
         }
     }
 }
@@ -568,7 +483,6 @@ async fn handle_companies_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::CompaniesSubcommand;
     use crate::models::crm::CrmObject;
@@ -577,34 +491,20 @@ async fn handle_companies_command(
 
     match cmd.command {
         CompaniesSubcommand::List(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_companies",
-                    "params": {
-                        "limit": args.limit,
-                        "after": args.after,
-                        "properties": args.properties,
-                        "archived": args.archived,
-                    }
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                companies_api.list(params).await?;
-
-            format_list_response(&response, global, formatter)
+            run_list(
+                &companies_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_companies",
+                global,
+                formatter,
+            )
+            .await
         }
 
         CompaniesSubcommand::Get(args) => {
@@ -624,37 +524,26 @@ async fn handle_companies_command(
         CompaniesSubcommand::Create(args) => {
             use crate::models::crm::CreateInput;
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_company",
-                    "name": args.name,
-                    "domain": args.domain,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties = build_company_properties(&args)?;
             let input = CreateInput {
                 properties,
                 associations: None,
             };
 
+            let associations = parse_associate_flags(args.associate.as_deref())?;
             let company: CrmObject = companies_api.create(input).await?;
-            formatter.print_success(&company)
+            finish_create(
+                &api_client,
+                companies_api.object_type(),
+                company,
+                associations,
+                formatter,
+            )
+            .await
         }
 
         CompaniesSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_company",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
 
             let properties = build_company_update_properties(&args)?;
             let input = UpdateInput { properties };
@@ -663,14 +552,7 @@ async fn handle_companies_command(
         }
 
         CompaniesSubcommand::Delete(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_company",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             companies_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -689,17 +571,26 @@ async fn handle_companies_command(
                 args.limit,
                 args.after,
                 args.sort,
+                args.all,
                 global,
                 formatter,
             )
             .await
         }
 
-        _ => {
-            let result = serde_json::json!({
-                "message": "This company command is not yet fully implemented"
-            });
-            formatter.print_success(&result)
+        CompaniesSubcommand::BatchCreate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, false)?;
+            run_batch(&companies_api, BatchOp::Create, inputs, formatter).await
+        }
+        CompaniesSubcommand::BatchUpdate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, true)?;
+            run_batch(&companies_api, BatchOp::Update, inputs, formatter).await
+        }
+        CompaniesSubcommand::BatchRead(args) => {
+            run_batch_read(&companies_api, args.ids, args.properties, formatter).await
+        }
+        CompaniesSubcommand::Merge(args) => {
+            run_merge(&companies_api, &args.primary, &args.secondary, formatter).await
         }
     }
 }
@@ -711,7 +602,6 @@ async fn handle_deals_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::DealsSubcommand;
     use crate::models::crm::CrmObject;
@@ -720,30 +610,20 @@ async fn handle_deals_command(
 
     match cmd.command {
         DealsSubcommand::List(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_deals",
-                    "params": {
-                        "limit": args.limit,
-                        "after": args.after,
-                    }
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                deals_api.list(params).await?;
-            format_list_response(&response, global, formatter)
+            run_list(
+                &deals_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_deals",
+                global,
+                formatter,
+            )
+            .await
         }
 
         DealsSubcommand::Get(args) => {
@@ -763,37 +643,26 @@ async fn handle_deals_command(
         DealsSubcommand::Create(args) => {
             use crate::models::crm::CreateInput;
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_deal",
-                    "dealname": args.dealname,
-                    "amount": args.amount,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties = build_deal_properties(&args)?;
             let input = CreateInput {
                 properties,
                 associations: None,
             };
 
+            let associations = parse_associate_flags(args.associate.as_deref())?;
             let deal: CrmObject = deals_api.create(input).await?;
-            formatter.print_success(&deal)
+            finish_create(
+                &api_client,
+                deals_api.object_type(),
+                deal,
+                associations,
+                formatter,
+            )
+            .await
         }
 
         DealsSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_deal",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
 
             let properties = build_deal_update_properties(&args)?;
             let input = UpdateInput { properties };
@@ -802,14 +671,7 @@ async fn handle_deals_command(
         }
 
         DealsSubcommand::Delete(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_deal",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             deals_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -828,17 +690,26 @@ async fn handle_deals_command(
                 args.limit,
                 args.after,
                 args.sort,
+                args.all,
                 global,
                 formatter,
             )
             .await
         }
 
-        _ => {
-            let result = serde_json::json!({
-                "message": "This deal command is not yet fully implemented"
-            });
-            formatter.print_success(&result)
+        DealsSubcommand::BatchCreate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, false)?;
+            run_batch(&deals_api, BatchOp::Create, inputs, formatter).await
+        }
+        DealsSubcommand::BatchUpdate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, true)?;
+            run_batch(&deals_api, BatchOp::Update, inputs, formatter).await
+        }
+        DealsSubcommand::BatchRead(args) => {
+            run_batch_read(&deals_api, args.ids, args.properties, formatter).await
+        }
+        DealsSubcommand::Merge(args) => {
+            run_merge(&deals_api, &args.primary, &args.secondary, formatter).await
         }
     }
 }
@@ -850,7 +721,6 @@ async fn handle_tickets_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::TicketsSubcommand;
     use crate::models::crm::CrmObject;
@@ -859,26 +729,20 @@ async fn handle_tickets_command(
 
     match cmd.command {
         TicketsSubcommand::List(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_tickets",
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                tickets_api.list(params).await?;
-            format_list_response(&response, global, formatter)
+            run_list(
+                &tickets_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_tickets",
+                global,
+                formatter,
+            )
+            .await
         }
 
         TicketsSubcommand::Get(args) => {
@@ -898,36 +762,26 @@ async fn handle_tickets_command(
         TicketsSubcommand::Create(args) => {
             use crate::models::crm::CreateInput;
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_ticket",
-                    "subject": args.subject,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties = build_ticket_properties(&args)?;
             let input = CreateInput {
                 properties,
                 associations: None,
             };
 
+            let associations = parse_associate_flags(args.associate.as_deref())?;
             let ticket: CrmObject = tickets_api.create(input).await?;
-            formatter.print_success(&ticket)
+            finish_create(
+                &api_client,
+                tickets_api.object_type(),
+                ticket,
+                associations,
+                formatter,
+            )
+            .await
         }
 
         TicketsSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_ticket",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
 
             let properties = build_ticket_update_properties(&args)?;
             let input = UpdateInput { properties };
@@ -936,14 +790,7 @@ async fn handle_tickets_command(
         }
 
         TicketsSubcommand::Delete(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_ticket",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             tickets_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -962,17 +809,23 @@ async fn handle_tickets_command(
                 args.limit,
                 args.after,
                 args.sort,
+                args.all,
                 global,
                 formatter,
             )
             .await
         }
 
-        _ => {
-            let result = serde_json::json!({
-                "message": "This ticket command is not yet fully implemented"
-            });
-            formatter.print_success(&result)
+        TicketsSubcommand::BatchCreate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, false)?;
+            run_batch(&tickets_api, BatchOp::Create, inputs, formatter).await
+        }
+        TicketsSubcommand::BatchUpdate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, true)?;
+            run_batch(&tickets_api, BatchOp::Update, inputs, formatter).await
+        }
+        TicketsSubcommand::BatchRead(args) => {
+            run_batch_read(&tickets_api, args.ids, args.properties, formatter).await
         }
     }
 }
@@ -984,7 +837,6 @@ async fn handle_products_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::ProductsSubcommand;
     use crate::models::crm::CrmObject;
@@ -993,26 +845,20 @@ async fn handle_products_command(
 
     match cmd.command {
         ProductsSubcommand::List(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_products",
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                products_api.list(params).await?;
-            format_list_response(&response, global, formatter)
+            run_list(
+                &products_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_products",
+                global,
+                formatter,
+            )
+            .await
         }
 
         ProductsSubcommand::Get(args) => {
@@ -1032,15 +878,6 @@ async fn handle_products_command(
         ProductsSubcommand::Create(args) => {
             use crate::models::crm::CreateInput;
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_product",
-                    "name": args.name,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties = build_product_properties(&args)?;
             let input = CreateInput {
                 properties,
@@ -1054,15 +891,6 @@ async fn handle_products_command(
         ProductsSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_product",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties = build_product_update_properties(&args)?;
             let input = UpdateInput { properties };
             let product: CrmObject = products_api.update(&args.id, input).await?;
@@ -1070,14 +898,7 @@ async fn handle_products_command(
         }
 
         ProductsSubcommand::Delete(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_product",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             products_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -1096,17 +917,23 @@ async fn handle_products_command(
                 args.limit,
                 args.after,
                 args.sort,
+                args.all,
                 global,
                 formatter,
             )
             .await
         }
 
-        _ => {
-            let result = serde_json::json!({
-                "message": "This product command is not yet fully implemented"
-            });
-            formatter.print_success(&result)
+        ProductsSubcommand::BatchCreate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, false)?;
+            run_batch(&products_api, BatchOp::Create, inputs, formatter).await
+        }
+        ProductsSubcommand::BatchUpdate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, true)?;
+            run_batch(&products_api, BatchOp::Update, inputs, formatter).await
+        }
+        ProductsSubcommand::BatchRead(args) => {
+            run_batch_read(&products_api, args.ids, args.properties, formatter).await
         }
     }
 }
@@ -1118,7 +945,6 @@ async fn handle_quotes_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::QuotesSubcommand;
     use crate::models::crm::CrmObject;
@@ -1127,26 +953,20 @@ async fn handle_quotes_command(
 
     match cmd.command {
         QuotesSubcommand::List(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_quotes",
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                quotes_api.list(params).await?;
-            format_list_response(&response, global, formatter)
+            run_list(
+                &quotes_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_quotes",
+                global,
+                formatter,
+            )
+            .await
         }
 
         QuotesSubcommand::Get(args) => {
@@ -1166,36 +986,26 @@ async fn handle_quotes_command(
         QuotesSubcommand::Create(args) => {
             use crate::models::crm::CreateInput;
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_quote",
-                    "title": args.title,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties = build_quote_properties(&args)?;
             let input = CreateInput {
                 properties,
                 associations: None,
             };
 
+            let associations = parse_associate_flags(args.associate.as_deref())?;
             let quote: CrmObject = quotes_api.create(input).await?;
-            formatter.print_success(&quote)
+            finish_create(
+                &api_client,
+                quotes_api.object_type(),
+                quote,
+                associations,
+                formatter,
+            )
+            .await
         }
 
         QuotesSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_quote",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
 
             let properties = build_quote_update_properties(&args)?;
             let input = UpdateInput { properties };
@@ -1204,14 +1014,7 @@ async fn handle_quotes_command(
         }
 
         QuotesSubcommand::Delete(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_quote",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             quotes_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -1230,7 +1033,6 @@ async fn handle_line_items_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::LineItemsSubcommand;
     use crate::models::crm::CrmObject;
@@ -1239,26 +1041,20 @@ async fn handle_line_items_command(
 
     match cmd.command {
         LineItemsSubcommand::List(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_line_items",
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                line_items_api.list(params).await?;
-            format_list_response(&response, global, formatter)
+            run_list(
+                &line_items_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_line_items",
+                global,
+                formatter,
+            )
+            .await
         }
 
         LineItemsSubcommand::Get(args) => {
@@ -1278,37 +1074,26 @@ async fn handle_line_items_command(
         LineItemsSubcommand::Create(args) => {
             use crate::models::crm::CreateInput;
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_line_item",
-                    "name": args.name,
-                    "product_id": args.product_id,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties = build_line_item_properties(&args)?;
             let input = CreateInput {
                 properties,
                 associations: None,
             };
 
+            let associations = parse_associate_flags(args.associate.as_deref())?;
             let line_item: CrmObject = line_items_api.create(input).await?;
-            formatter.print_success(&line_item)
+            finish_create(
+                &api_client,
+                line_items_api.object_type(),
+                line_item,
+                associations,
+                formatter,
+            )
+            .await
         }
 
         LineItemsSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_line_item",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
 
             let properties = build_line_item_update_properties(&args)?;
             let input = UpdateInput { properties };
@@ -1317,14 +1102,7 @@ async fn handle_line_items_command(
         }
 
         LineItemsSubcommand::Delete(args) => {
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_line_item",
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             line_items_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -1334,11 +1112,16 @@ async fn handle_line_items_command(
             formatter.print_success(&result)
         }
 
-        _ => {
-            let result = serde_json::json!({
-                "message": "This line item command is not yet fully implemented"
-            });
-            formatter.print_success(&result)
+        LineItemsSubcommand::BatchCreate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, false)?;
+            run_batch(&line_items_api, BatchOp::Create, inputs, formatter).await
+        }
+        LineItemsSubcommand::BatchUpdate(args) => {
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, true)?;
+            run_batch(&line_items_api, BatchOp::Update, inputs, formatter).await
+        }
+        LineItemsSubcommand::BatchRead(args) => {
+            run_batch_read(&line_items_api, args.ids, args.properties, formatter).await
         }
     }
 }
@@ -1350,56 +1133,49 @@ async fn handle_custom_objects_command(
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::ListParams;
     use crate::api::crm::CrmObjectApi;
     use crate::cli::crm::CustomObjectsSubcommand;
     use crate::models::crm::CrmObject;
 
     match cmd.command {
         CustomObjectsSubcommand::ListTypes => {
-            // TODO: Implement schema discovery API
-            let result = serde_json::json!({
-                "message": "Listing custom object schemas",
-                "note": "Use HubSpot UI to see available custom objects or query /crm/v3/schemas",
-                "suggestion": "hubspot crm custom-objects list <object_type_name>"
-            });
-            formatter.print_success(&result)
+            let response: crate::api::common::ListResponse<serde_json::Value> =
+                api_client.get("/crm/v3/schemas").await?;
+            formatter.print_list(&response.results, None)
         }
 
         CustomObjectsSubcommand::Schema(args) => {
-            // TODO: Implement schema get
-            let result = serde_json::json!({
-                "message": "Schema retrieval for custom objects",
-                "object_type": args.object_type,
-                "note": "This requires calling /crm/v3/schemas/{objectType}"
-            });
-            formatter.print_success(&result)
+            let schema: serde_json::Value = api_client
+                .get(&format!("/crm/v3/schemas/{}", args.object_type))
+                .await
+                .map_err(|e| match e {
+                    HubspotError::Api(crate::error::ApiError::NotFound { .. }) => {
+                        HubspotError::Api(crate::error::ApiError::NotFound {
+                            resource_type: "schema".to_string(),
+                            resource_id: args.object_type.clone(),
+                        })
+                    }
+                    other => other,
+                })?;
+            formatter.print_success(&schema)
         }
 
         CustomObjectsSubcommand::List(args) => {
             let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "list_custom_objects",
-                    "object_type": args.object_type,
-                });
-                return formatter.print_success(&result);
-            }
-
-            let mut params = ListParams::new().limit(args.limit).archived(args.archived);
-
-            if let Some(cursor) = args.after {
-                params = params.after(cursor);
-            }
-            if let Some(props) = args.properties {
-                params = params.properties(props);
-            }
-
-            let response: crate::api::common::ListResponse<CrmObject> =
-                custom_api.list(params).await?;
-            format_list_response(&response, global, formatter)
+            run_list(
+                &custom_api,
+                ListOpts {
+                    limit: args.limit,
+                    after: args.after,
+                    properties: args.properties,
+                    archived: args.archived,
+                    all: args.all,
+                },
+                "list_custom_objects",
+                global,
+                formatter,
+            )
+            .await
         }
 
         CustomObjectsSubcommand::Get(args) => {
@@ -1424,15 +1200,6 @@ async fn handle_custom_objects_command(
 
             let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "create_custom_object",
-                    "object_type": args.object_type,
-                });
-                return formatter.print_success(&result);
-            }
-
             let properties: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&args.properties).map_err(|e| {
                     HubspotError::Validation(crate::error::ValidationError::InvalidJson {
@@ -1447,24 +1214,22 @@ async fn handle_custom_objects_command(
                 associations: None,
             };
 
+            let associations = parse_associate_flags(args.associate.as_deref())?;
             let obj: CrmObject = custom_api.create(input).await?;
-            formatter.print_success(&obj)
+            finish_create(
+                &api_client,
+                custom_api.object_type(),
+                obj,
+                associations,
+                formatter,
+            )
+            .await
         }
 
         CustomObjectsSubcommand::Update(args) => {
             use crate::models::crm::UpdateInput;
 
             let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
-
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "update_custom_object",
-                    "object_type": args.object_type,
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
 
             let properties: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&args.properties).map_err(|e| {
@@ -1483,15 +1248,7 @@ async fn handle_custom_objects_command(
         CustomObjectsSubcommand::Delete(args) => {
             let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
 
-            if global.dry_run {
-                let result = serde_json::json!({
-                    "dry_run": true,
-                    "action": "delete_custom_object",
-                    "object_type": args.object_type,
-                    "id": args.id,
-                });
-                return formatter.print_success(&result);
-            }
+            confirm_delete(&args.id, args.yes, global)?;
 
             custom_api.delete(&args.id).await?;
             let result = serde_json::json!({
@@ -1512,17 +1269,26 @@ async fn handle_custom_objects_command(
                 args.limit,
                 args.after,
                 args.sort,
+                args.all,
                 global,
                 formatter,
             )
             .await
         }
 
-        _ => {
-            let result = serde_json::json!({
-                "message": "This custom object command is not yet fully implemented"
-            });
-            formatter.print_success(&result)
+        CustomObjectsSubcommand::BatchCreate(args) => {
+            let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, false)?;
+            run_batch(&custom_api, BatchOp::Create, inputs, formatter).await
+        }
+        CustomObjectsSubcommand::BatchUpdate(args) => {
+            let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
+            let inputs = parse_batch_inputs(&read_json_arg(&args.inputs)?, true)?;
+            run_batch(&custom_api, BatchOp::Update, inputs, formatter).await
+        }
+        CustomObjectsSubcommand::BatchRead(args) => {
+            let custom_api = CrmObjectApi::new(api_client.clone(), &args.object_type);
+            run_batch_read(&custom_api, args.ids, args.properties, formatter).await
         }
     }
 }
@@ -1670,15 +1436,40 @@ async fn handle_owners_command(
 
     match cmd.command {
         OwnerSubcommand::List(args) => {
-            let response: crate::api::common::ListResponse<Owner> = owners_api
-                .list(
-                    args.email.as_deref(),
-                    Some(args.limit),
-                    args.after.as_deref(),
-                )
-                .await?;
+            use crate::api::common::{collect_pages, Page, MAX_PAGE_LIMIT};
+            let max_items = if args.all {
+                None
+            } else {
+                Some(u64::from(args.limit.max(1)))
+            };
+            let email = args.email.clone();
+            let owners_api = &owners_api;
+            let collected = collect_pages(
+                max_items,
+                args.after.clone(),
+                MAX_PAGE_LIMIT,
+                |size, after| {
+                    let email = email.clone();
+                    async move {
+                        let resp: crate::api::common::ListResponse<Owner> = owners_api
+                            .list(email.as_deref(), Some(size), after.as_deref())
+                            .await?;
+                        Ok(Page {
+                            results: resp.results,
+                            next_after: resp.paging.and_then(|p| p.next).map(|n| n.after),
+                            total: None,
+                        })
+                    }
+                },
+            )
+            .await?;
 
-            formatter.print_success(&response.results)
+            let paging = crate::output::PagingInfo {
+                has_more: collected.next_after.is_some(),
+                next_cursor: collected.next_after,
+                total: None,
+            };
+            formatter.print_list(&collected.results, Some(paging))
         }
 
         OwnerSubcommand::Get(args) => {
@@ -2255,39 +2046,6 @@ fn build_line_item_update_properties(
     Ok(properties)
 }
 
-/// Format list response helper.
-fn format_list_response<T: serde::Serialize>(
-    response: &crate::api::common::ListResponse<T>,
-    global: &cli::GlobalOptions,
-    _formatter: &Formatter,
-) -> Result<()> {
-    let paging = response.paging.as_ref().map(|p| {
-        let has_more = p.next.is_some();
-        crate::output::PagingInfo {
-            next_cursor: p.next.as_ref().map(|n| n.after.clone()),
-            has_more,
-            total: None,
-        }
-    });
-
-    let result = crate::output::SuccessResponse {
-        success: true,
-        data: &response.results,
-        paging,
-        metadata: None,
-    };
-
-    let json = if matches!(global.output, OutputFormat::JsonPretty) {
-        serde_json::to_string_pretty(&result)
-    } else {
-        serde_json::to_string(&result)
-    }
-    .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
-
-    println!("{}", json);
-    Ok(())
-}
-
 /// Handle search command helper.
 #[allow(clippy::too_many_arguments)]
 async fn handle_search_command<T: serde::de::DeserializeOwned + serde::Serialize>(
@@ -2298,26 +2056,18 @@ async fn handle_search_command<T: serde::de::DeserializeOwned + serde::Serialize
     limit: u32,
     after: Option<String>,
     sort: Option<String>,
+    all: bool,
     global: &cli::GlobalOptions,
     formatter: &Formatter,
 ) -> Result<()> {
-    use crate::api::common::{FilterGroup, SearchRequest, Sort, SortDirection};
-
-    if global.dry_run {
-        let result = serde_json::json!({
-            "dry_run": true,
-            "action": "search",
-            "query": query,
-        });
-        return formatter.print_success(&result);
-    }
+    use crate::api::common::{FilterGroup, SearchRequest, Sort, SortDirection, MAX_SEARCH_RESULTS};
 
     let filter_groups = if let Some(fg_json) = filter_groups_json {
         let parsed: Vec<FilterGroup> = serde_json::from_str(&fg_json).map_err(|e| {
             HubspotError::Validation(crate::error::ValidationError::InvalidJson {
                 message: e.to_string(),
-                line: None,
-                column: None,
+                line: Some(e.line()),
+                column: Some(e.column()),
             })
         })?;
         Some(parsed)
@@ -2342,33 +2092,35 @@ async fn handle_search_command<T: serde::de::DeserializeOwned + serde::Serialize
         filter_groups,
         sorts,
         properties,
-        limit: Some(limit),
+        limit: Some(limit.clamp(1, 100)),
         after,
     };
 
-    let response: crate::api::common::SearchResponse<T> = api.search(request).await?;
+    if global.dry_run {
+        let result = serde_json::json!({
+            "dry_run": true,
+            "action": "search",
+            "object_type": api.object_type(),
+            "query": request.query,
+            "all": all,
+            "limit": limit,
+        });
+        return formatter.print_success(&result);
+    }
 
-    let paging = response.paging.map(|p| {
-        let has_more = p.next.is_some();
-        crate::output::PagingInfo {
-            next_cursor: p.next.map(|n| n.after),
-            has_more,
-            total: Some(response.total),
-        }
-    });
-
-    let result = crate::output::SuccessResponse {
-        success: true,
-        data: &response.results,
-        paging,
-        metadata: None,
+    let max_items = if all {
+        MAX_SEARCH_RESULTS
+    } else {
+        u64::from(limit.max(1)).min(MAX_SEARCH_RESULTS)
     };
+    let collected = api.search_collect::<T>(request, max_items).await?;
 
-    let json = serde_json::to_string_pretty(&result)
-        .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
-
-    println!("{}", json);
-    Ok(())
+    let paging = crate::output::PagingInfo {
+        has_more: collected.next_after.is_some(),
+        next_cursor: collected.next_after,
+        total: collected.total,
+    };
+    formatter.print_list(&collected.results, Some(paging))
 }
 
 /// Handle properties commands.
@@ -2639,4 +2391,264 @@ async fn handle_config_command(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Shared command helpers
+// ---------------------------------------------------------------------------
+
+/// Options shared by every `list` command.
+struct ListOpts {
+    limit: u32,
+    after: Option<String>,
+    properties: Option<Vec<String>>,
+    archived: bool,
+    all: bool,
+}
+
+/// List objects: one page for `--limit <= 100`, several pages for larger
+/// limits, every page for `--all`.
+async fn run_list(
+    api: &CrmObjectApi,
+    opts: ListOpts,
+    action: &str,
+    global: &cli::GlobalOptions,
+    formatter: &Formatter,
+) -> Result<()> {
+    use crate::api::common::ListParams;
+    use crate::models::crm::CrmObject;
+
+    if global.dry_run {
+        let result = serde_json::json!({
+            "dry_run": true,
+            "action": action,
+            "params": {
+                "limit": opts.limit,
+                "after": opts.after,
+                "properties": opts.properties,
+                "archived": opts.archived,
+                "all": opts.all,
+            }
+        });
+        return formatter.print_success(&result);
+    }
+
+    let mut params = ListParams::new().archived(opts.archived);
+    if let Some(cursor) = opts.after {
+        params = params.after(cursor);
+    }
+    if let Some(props) = opts.properties {
+        params = params.properties(props);
+    }
+    let max_items = if opts.all {
+        None
+    } else {
+        Some(u64::from(opts.limit.max(1)))
+    };
+
+    let collected = api.list_collect::<CrmObject>(params, max_items).await?;
+    let paging = crate::output::PagingInfo {
+        has_more: collected.next_after.is_some(),
+        next_cursor: collected.next_after,
+        total: None,
+    };
+    formatter.print_list(&collected.results, Some(paging))
+}
+
+/// Read a JSON argument: inline text, `@path` to read a file, or `-` for stdin.
+fn read_json_arg(value: &str) -> Result<String> {
+    use std::io::Read;
+    if value == "-" {
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf)?;
+        Ok(buf)
+    } else if let Some(path) = value.strip_prefix('@') {
+        std::fs::read_to_string(path).map_err(|e| {
+            HubspotError::Validation(crate::error::ValidationError::InvalidArgument {
+                argument: "inputs".to_string(),
+                value: value.to_string(),
+                message: format!("cannot read file: {}", e),
+                suggestion: "Pass inline JSON, @path/to/file.json, or - to read stdin".to_string(),
+            })
+        })
+    } else {
+        Ok(value.to_string())
+    }
+}
+
+/// Run a chunked batch operation and print its report. Exits non-zero when
+/// any input failed (the report on stdout says which).
+async fn run_batch(
+    api: &CrmObjectApi,
+    op: BatchOp,
+    inputs: Vec<serde_json::Value>,
+    formatter: &Formatter,
+) -> Result<()> {
+    let report = api.batch_chunked(op, inputs).await?;
+    formatter.print_envelope(report.num_errors == 0, &report, None)?;
+    match report.into_error() {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Batch read by ID (any number of IDs; chunked by 100).
+async fn run_batch_read(
+    api: &CrmObjectApi,
+    ids: Vec<String>,
+    properties: Option<Vec<String>>,
+    formatter: &Formatter,
+) -> Result<()> {
+    let ids: Vec<String> = ids
+        .into_iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if ids.is_empty() {
+        return Err(HubspotError::Validation(
+            crate::error::ValidationError::MissingArgument {
+                argument: "ids".to_string(),
+                suggestion: "Pass one or more IDs, e.g. --ids 101,102".to_string(),
+            },
+        ));
+    }
+    let inputs = ids
+        .into_iter()
+        .map(|id| serde_json::json!({ "id": id }))
+        .collect();
+    run_batch(
+        api,
+        BatchOp::Read {
+            properties: properties.unwrap_or_default(),
+        },
+        inputs,
+        formatter,
+    )
+    .await
+}
+
+/// Merge two records of the same type.
+async fn run_merge(
+    api: &CrmObjectApi,
+    primary: &str,
+    secondary: &str,
+    formatter: &Formatter,
+) -> Result<()> {
+    if primary == secondary {
+        return Err(HubspotError::Validation(
+            crate::error::ValidationError::InvalidArgument {
+                argument: "secondary".to_string(),
+                value: secondary.to_string(),
+                message: "cannot merge a record into itself".to_string(),
+                suggestion: "Pass two different record IDs".to_string(),
+            },
+        ));
+    }
+    let merged: serde_json::Value = api.merge(primary, secondary).await?;
+    formatter.print_success(&merged)
+}
+
+/// Ask for confirmation before deleting when a person is at the terminal.
+/// Non-interactive runs (pipes, agents, CI) and `--yes` skip the prompt.
+fn confirm_delete(id: &str, yes: bool, global: &cli::GlobalOptions) -> Result<()> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if yes || global.dry_run || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal()
+    {
+        return Ok(());
+    }
+    eprint!("Delete (archive) record {}? [y/N] ", id);
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    if matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        Ok(())
+    } else {
+        Err(HubspotError::Aborted {
+            message: format!("Deletion of {} cancelled", id),
+        })
+    }
+}
+
+/// Parse `--associate TYPE:ID` flags before anything is created.
+fn parse_associate_flags(flags: Option<&[String]>) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for flag in flags.unwrap_or_default() {
+        match flag.split_once(':') {
+            Some((t, id)) if !t.trim().is_empty() && !id.trim().is_empty() => {
+                out.push((t.trim().to_string(), id.trim().to_string()))
+            }
+            _ => {
+                return Err(HubspotError::Validation(
+                    crate::error::ValidationError::InvalidArgument {
+                        argument: "associate".to_string(),
+                        value: flag.clone(),
+                        message: "expected TYPE:ID".to_string(),
+                        suggestion: "Example: --associate companies:12345".to_string(),
+                    },
+                ))
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Print a created record, first creating any requested default
+/// associations. If an association fails, the record (with per-association
+/// results) is still printed and the command exits non-zero.
+async fn finish_create(
+    api_client: &Arc<ApiClient>,
+    object_type: &str,
+    created: crate::models::crm::CrmObject,
+    associations: Vec<(String, String)>,
+    formatter: &Formatter,
+) -> Result<()> {
+    if associations.is_empty() {
+        return formatter.print_success(&created);
+    }
+
+    let assoc_api = crate::api::crm::AssociationsApi::new(api_client.clone());
+    let mut results = Vec::new();
+    let mut failed = 0usize;
+    for (to_type, to_id) in &associations {
+        match assoc_api
+            .create(object_type, &created.id, to_type, to_id, None)
+            .await
+        {
+            Ok(()) => results.push(serde_json::json!({
+                "to": format!("{}:{}", to_type, to_id),
+                "status": "ok",
+            })),
+            Err(e) => {
+                failed += 1;
+                results.push(serde_json::json!({
+                    "to": format!("{}:{}", to_type, to_id),
+                    "status": "failed",
+                    "error": ErrorResponse::from_error(&e).error,
+                }));
+            }
+        }
+    }
+
+    let mut value = serde_json::to_value(&created)
+        .map_err(|e| HubspotError::Io(std::io::Error::other(e.to_string())))?;
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert(
+            "associations_created".to_string(),
+            serde_json::Value::Array(results),
+        );
+    }
+    formatter.print_envelope(failed == 0, &value, None)?;
+    if failed > 0 {
+        return Err(HubspotError::PartialFailure {
+            message: format!(
+                "Record {} was created but {} of {} associations failed",
+                created.id,
+                failed,
+                associations.len()
+            ),
+            failed,
+            total: associations.len(),
+        });
+    }
+    Ok(())
 }

@@ -309,8 +309,13 @@ pub enum OwnerSubcommand {
 /// Arguments for list operations.
 #[derive(Debug, Args)]
 pub struct ListArgs {
-    /// Maximum number of results to return (1-100).
-    #[arg(short, long, default_value = "10", help = "Max results (1-100)")]
+    /// Maximum number of results to return.
+    #[arg(
+        short,
+        long,
+        default_value = "10",
+        help = "Max results (pages through results above 100)"
+    )]
     pub limit: u32,
 
     /// Pagination cursor from previous response.
@@ -319,6 +324,14 @@ pub struct ListArgs {
     /// to fetch the next page of results.
     #[arg(long, help = "Pagination cursor from previous response")]
     pub after: Option<String>,
+
+    /// Follow pagination cursors and return every result.
+    ///
+    /// Fetches pages of up to 100 until HubSpot reports no further page.
+    /// Without --all, --limit is the maximum number of results; values above
+    /// 100 are fetched across several pages.
+    #[arg(long, help = "Fetch every page (follows paging cursors)")]
+    pub all: bool,
 
     /// Properties to include in response (comma-separated).
     ///
@@ -432,6 +445,12 @@ pub struct SearchArgs {
     #[arg(long, help = "Pagination cursor")]
     pub after: Option<String>,
 
+    /// Follow pagination cursors and return every match.
+    ///
+    /// HubSpot's search API stops paging at 10,000 results.
+    #[arg(long, help = "Fetch every page of results (max 10,000)")]
+    pub all: bool,
+
     /// Sort by property (prefix with - for descending).
     ///
     /// Example: "-createdate" for newest first
@@ -446,7 +465,7 @@ pub struct BatchCreateArgs {
     ///
     /// Example: '[{"properties":{"email":"a@x.com"}},{"properties":{"email":"b@x.com"}}]'
     ///
-    /// Maximum 100 objects per batch.
+    /// Any number; sent in chunks of 100. Pass @file.json or - (stdin) for large inputs.
     #[arg(long, value_name = "JSON", help = "Array of objects as JSON")]
     pub inputs: String,
 }
@@ -459,7 +478,7 @@ pub struct BatchUpdateArgs {
     /// Each object must include "id" and "properties".
     /// Example: '[{"id":"123","properties":{"firstname":"Jane"}}]'
     ///
-    /// Maximum 100 objects per batch.
+    /// Any number; sent in chunks of 100. Pass @file.json or - (stdin) for large inputs.
     #[arg(long, value_name = "JSON", help = "Array of updates as JSON")]
     pub inputs: String,
 }
@@ -724,6 +743,14 @@ pub struct OwnerListArgs {
     /// Pagination cursor.
     #[arg(long, help = "Pagination cursor")]
     pub after: Option<String>,
+
+    /// Follow pagination cursors and return every result.
+    ///
+    /// Fetches pages of up to 100 until HubSpot reports no further page.
+    /// Without --all, --limit is the maximum number of results; values above
+    /// 100 are fetched across several pages.
+    #[arg(long, help = "Fetch every page (follows paging cursors)")]
+    pub all: bool,
 
     /// Maximum results.
     #[arg(short, long, default_value = "100", help = "Max results")]

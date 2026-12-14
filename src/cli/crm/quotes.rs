@@ -71,13 +71,26 @@ pub enum QuotesSubcommand {
 /// Arguments for listing quotes.
 #[derive(Debug, Args)]
 pub struct QuoteListArgs {
-    /// Maximum number of results to return (1-100).
-    #[arg(short, long, default_value = "10", help = "Max results (1-100)")]
+    /// Maximum number of results to return.
+    #[arg(
+        short,
+        long,
+        default_value = "10",
+        help = "Max results (pages through results above 100)"
+    )]
     pub limit: u32,
 
     /// Pagination cursor from previous response.
     #[arg(long, help = "Pagination cursor")]
     pub after: Option<String>,
+
+    /// Follow pagination cursors and return every result.
+    ///
+    /// Fetches pages of up to 100 until HubSpot reports no further page.
+    /// Without --all, --limit is the maximum number of results; values above
+    /// 100 are fetched across several pages.
+    #[arg(long, help = "Fetch every page (follows paging cursors)")]
+    pub all: bool,
 
     /// Properties to include (comma-separated).
     #[arg(

@@ -282,7 +282,7 @@ pub enum ContactsSubcommand {
 
     /// Batch create multiple contacts.
     ///
-    /// Creates up to 100 contacts in a single API call.
+    /// Inputs are sent in chunks of 100 (HubSpot's per-request limit).
     /// More efficient than individual creates for bulk operations.
     ///
     /// EXAMPLES:
@@ -304,7 +304,7 @@ pub enum ContactsSubcommand {
 
     /// Batch update multiple contacts.
     ///
-    /// Updates up to 100 contacts in a single API call.
+    /// Inputs are sent in chunks of 100 (HubSpot's per-request limit).
     /// Each update must include the contact ID.
     ///
     /// EXAMPLES:
@@ -366,10 +366,15 @@ pub enum ContactsSubcommand {
 /// Arguments for listing contacts.
 #[derive(Debug, Args)]
 pub struct ContactListArgs {
-    /// Maximum number of results to return (1-100).
+    /// Maximum number of results to return.
     ///
-    /// Default is 10. Maximum allowed by API is 100.
-    #[arg(short, long, default_value = "10", help = "Max results (1-100)")]
+    /// Default is 10. HubSpot pages hold at most 100 results, so larger values fetch several pages.
+    #[arg(
+        short,
+        long,
+        default_value = "10",
+        help = "Max results (pages through results above 100)"
+    )]
     pub limit: u32,
 
     /// Pagination cursor from previous response.
@@ -378,6 +383,14 @@ pub struct ContactListArgs {
     /// to fetch the next page of results.
     #[arg(long, help = "Pagination cursor")]
     pub after: Option<String>,
+
+    /// Follow pagination cursors and return every result.
+    ///
+    /// Fetches pages of up to 100 until HubSpot reports no further page.
+    /// Without --all, --limit is the maximum number of results; values above
+    /// 100 are fetched across several pages.
+    #[arg(long, help = "Fetch every page (follows paging cursors)")]
+    pub all: bool,
 
     /// Properties to include in response (comma-separated).
     ///
@@ -550,6 +563,12 @@ pub struct ContactSearchArgs {
     #[arg(long, help = "Pagination cursor")]
     pub after: Option<String>,
 
+    /// Follow pagination cursors and return every match.
+    ///
+    /// HubSpot's search API stops paging at 10,000 results.
+    #[arg(long, help = "Fetch every page of results (max 10,000)")]
+    pub all: bool,
+
     /// Sort by property.
     ///
     /// Prefix with - for descending order.
@@ -564,7 +583,7 @@ pub struct ContactBatchCreateArgs {
     /// Array of contacts to create as JSON.
     ///
     /// Each contact must have a "properties" object with at least "email".
-    /// Maximum 100 contacts per batch.
+    /// Any number; sent in chunks of 100. Pass @file.json or - (stdin) for large inputs.
     ///
     /// Example:
     /// '[
@@ -581,7 +600,7 @@ pub struct ContactBatchUpdateArgs {
     /// Array of contact updates as JSON.
     ///
     /// Each object must have "id" and "properties".
-    /// Maximum 100 contacts per batch.
+    /// Any number; sent in chunks of 100. Pass @file.json or - (stdin) for large inputs.
     ///
     /// Example:
     /// '[
@@ -597,7 +616,7 @@ pub struct ContactBatchUpdateArgs {
 pub struct ContactBatchReadArgs {
     /// Contact IDs to retrieve (comma-separated).
     ///
-    /// Maximum 100 IDs per batch.
+    /// Any number; sent in chunks of 100. Pass @file.json or - (stdin) for large inputs.
     #[arg(long, value_delimiter = ',', help = "Contact IDs")]
     pub ids: Vec<String>,
 

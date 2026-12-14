@@ -45,13 +45,13 @@ impl Formatter {
                 let value = serde_json::to_value(data).map_err(|e| {
                     HubspotError::Io(std::io::Error::other(format!("Serialization error: {}", e)))
                 })?;
-                Ok(format_as_table(&value))
+                Ok(format_as_table(&tabular(value)))
             }
             Self::Csv => {
                 let value = serde_json::to_value(data).map_err(|e| {
                     HubspotError::Io(std::io::Error::other(format!("Serialization error: {}", e)))
                 })?;
-                Ok(format_as_csv(&value))
+                Ok(format_as_csv(&tabular(value)))
             }
         }
     }
@@ -99,6 +99,48 @@ impl Formatter {
         let output = self.format_success(data)?;
         println!("{}", output);
         Ok(())
+    }
+
+    /// Print a list of results with paging info to stdout.
+    ///
+    /// JSON modes emit the `{success, data, paging}` envelope; table and CSV
+    /// modes render the items only.
+    pub fn print_list<T: Serialize>(&self, data: &T, paging: Option<PagingInfo>) -> Result<()> {
+        self.print_envelope(true, data, paging)
+    }
+
+    /// Print an envelope with an explicit `success` flag (used for batch
+    /// reports where some items failed).
+    pub fn print_envelope<T: Serialize>(
+        &self,
+        success: bool,
+        data: &T,
+        paging: Option<PagingInfo>,
+    ) -> Result<()> {
+        match self {
+            Self::Json { pretty } => {
+                let response = SuccessResponse {
+                    success,
+                    data,
+                    paging,
+                    metadata: None,
+                };
+                let json = if *pretty {
+                    serde_json::to_string_pretty(&response)
+                } else {
+                    serde_json::to_string(&response)
+                }
+                .map_err(|e| {
+                    HubspotError::Io(std::io::Error::other(format!(
+                        "JSON serialization error: {}",
+                        e
+                    )))
+                })?;
+                println!("{}", json);
+                Ok(())
+            }
+            _ => self.print_success(data),
+        }
     }
 
     /// Print an error response to stderr.
@@ -250,6 +292,67 @@ pub fn create_formatter(format: OutputFormat) -> Formatter {
     Formatter::from_format(format)
 }
 
+/// Prepare a value for table/CSV output: CRM records
+/// (`{id, properties: {...}, ...}`) become flat rows of `id` plus each
+/// property, and every row gets the union of all columns.
+fn tabular(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::{Map, Value};
+
+    fn flatten(item: Value) -> Value {
+        match item {
+            Value::Object(mut obj) => match obj.remove("properties") {
+                Some(Value::Object(props)) => {
+                    let mut row = Map::new();
+                    if let Some(id) = obj.remove("id") {
+                        row.insert("id".to_string(), id);
+                    }
+                    for (k, v) in props {
+                        row.insert(k, v);
+                    }
+                    Value::Object(row)
+                }
+                Some(other) => {
+                    obj.insert("properties".to_string(), other);
+                    Value::Object(obj)
+                }
+                None => Value::Object(obj),
+            },
+            other => other,
+        }
+    }
+
+    match value {
+        Value::Array(items) => {
+            let rows: Vec<Value> = items.into_iter().map(flatten).collect();
+            let mut columns: Vec<String> = Vec::new();
+            for row in &rows {
+                if let Value::Object(obj) = row {
+                    for k in obj.keys() {
+                        if !columns.contains(k) {
+                            columns.push(k.clone());
+                        }
+                    }
+                }
+            }
+            Value::Array(
+                rows.into_iter()
+                    .map(|row| match row {
+                        Value::Object(mut obj) => {
+                            for c in &columns {
+                                obj.entry(c.clone()).or_insert(Value::Null);
+                            }
+                            Value::Object(obj)
+                        }
+                        other => other,
+                    })
+                    .collect(),
+            )
+        }
+        Value::Object(_) => flatten(value),
+        other => other,
+    }
+}
+
 /// Format JSON value as a simple table string.
 fn format_as_table(value: &serde_json::Value) -> String {
     use comfy_table::{presets::UTF8_FULL, Cell, ContentArrangement, Table};
@@ -370,6 +473,20 @@ fn escape_csv(value: String) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn test_tabular_flattens_crm_records() {
+        let v = tabular(json!([
+            {"id": "1", "properties": {"email": "a@x.com"}, "archived": false},
+            {"id": "2", "properties": {"email": "b@x.com", "phone": "123"}}
+        ]));
+        let csv = format_as_csv(&v);
+        let mut lines = csv.lines();
+        let header = lines.next().unwrap();
+        assert!(header.contains("id") && header.contains("email") && header.contains("phone"));
+        assert!(csv.contains("a@x.com"));
+        assert!(csv.contains("123"));
+    }
 
     #[test]
     fn test_format_rfc3339() {
