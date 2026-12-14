@@ -2,6 +2,8 @@
 
 Welcome to the documentation for **hubspot-cli**, an LLM-agent-focused command-line interface for the HubSpot API.
 
+Unofficial. Not affiliated with or endorsed by HubSpot.
+
 ## What is hubspot-cli?
 
 hubspot-cli is a command-line tool designed specifically for automation and LLM agent integration. Unlike traditional CLIs built for human interaction, hubspot-cli prioritizes:

@@ -58,7 +58,7 @@ Your edits survive `hubspot skill-install` runs that omit `--force`.
 
 ## Distribution without installing
 
-If you want to hand out the skills without asking users to install the CLI first, grab the `hubspot-skills-vX.Y.Z.zip` archive attached to each [GitHub release](https://github.com/dipankar/hubspot-cli/releases). It contains the same eight skill directories that `skill-install` writes.
+If you want to hand out the skills without asking users to install the CLI first, the release workflow is set up to attach a `hubspot-skills-vX.Y.Z.zip` archive to each [GitHub release](https://github.com/dipankar/hubspot-cli/releases) (none published yet). Until then, copy `assets/skills/` from the repository. The archive contains the same eight skill directories that `skill-install` writes.
 
 ## Verifying a clean install
 

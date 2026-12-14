@@ -13,8 +13,10 @@
 The simplest way to install hubspot-cli:
 
 ```bash
-cargo install hubspot
+cargo install hubspot-cli
 ```
+
+The crate is `hubspot-cli`; it installs the `hubspot` binary. (`hubspot` on crates.io is an unrelated library, and the `hubspot-cli` package on npm is an unrelated project.)
 
 This downloads, compiles, and installs the latest stable version.
 
@@ -37,13 +39,7 @@ cargo build --release
 
 ### Pre-built Binaries
 
-Pre-built binaries are available on the [GitHub Releases](https://github.com/dipankar/hubspot-cli/releases) page for:
-
-- Linux (x86_64, aarch64)
-- macOS (x86_64, aarch64)
-- Windows (x86_64)
-
-Download the appropriate binary, extract it, and add it to your PATH.
+No GitHub releases have been published yet. The release workflow (`.github/workflows/release.yml`) is set up to attach binaries for Linux, macOS and Windows once a version tag is pushed. Until then, install from crates.io or from source.
 
 ## Verifying Installation
 
@@ -56,7 +52,7 @@ hubspot --version
 
 Expected output:
 ```
-hubspot 0.1.0
+hubspot 0.3.0
 ```
 
 ```bash
@@ -70,7 +66,7 @@ To update to the latest version:
 
 ```bash
 # From crates.io
-cargo install hubspot --force
+cargo install hubspot-cli --force
 
 # From source
 git pull

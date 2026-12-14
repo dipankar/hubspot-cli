@@ -22,7 +22,7 @@ The fastest way to get started:
 
 ```bash
 # Install
-cargo install hubspot
+cargo install hubspot-cli
 
 # Configure token
 export HUBSPOT_ACCESS_TOKEN="pat-na1-xxxxxxxx"
