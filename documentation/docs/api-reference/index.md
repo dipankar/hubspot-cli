@@ -27,7 +27,8 @@ Technical reference for hubspot-cli response formats, error codes, and conventio
 | `--output` | Output format | `json`, `json-pretty`, `table`, `csv` |
 | `--profile` | Auth profile | `production` |
 | `--no-cache` | Bypass cache | Flag |
-| `--limit` | Max results | `1-100` |
+| `--limit` | Max results (above 100 pages automatically) | `1+` |
+| `--all` | Follow every paging cursor | flag |
 | `--after` | Pagination cursor | `NTAw` |
 | `--properties` | Fields to return | `email,firstname` |
 

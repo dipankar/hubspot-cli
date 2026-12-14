@@ -45,15 +45,14 @@ access_token_env = "HUBSPOT_ACCESS_TOKEN"
 
 This tells hubspot-cli to read the token from the environment variable.
 
-### Option 3: Interactive Setup
-
-Set your token interactively:
+### Option 3: Store the Token in the Config File
 
 ```bash
-hubspot auth token --set
+printf %s "$TOKEN" | hubspot auth token --set -
 ```
 
-This prompts for your token and stores it securely.
+This writes the token to the active profile in the config file with mode
+0600. `HUBSPOT_ACCESS_TOKEN`, when set, takes precedence over it.
 
 ## Verifying Authentication
 

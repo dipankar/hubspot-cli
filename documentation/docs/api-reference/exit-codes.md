@@ -8,7 +8,7 @@ hubspot-cli uses standard exit codes for shell scripting and automation.
 |------|------|-------------|
 | 0 | Success | Command completed successfully |
 | 1 | GeneralError | Unspecified error |
-| 2 | ConfigurationError | Config file or profile issues |
+| 2 | ConfigurationError | Config file or profile issues; also command-line usage errors reported by the argument parser |
 | 3 | AuthenticationError | Token invalid or missing |
 | 4 | AuthorizationError | Insufficient permissions |
 | 5 | ValidationError | Invalid input or arguments |
@@ -23,16 +23,35 @@ hubspot-cli uses standard exit codes for shell scripting and automation.
 | Exit Code | Error Codes |
 |-----------|-------------|
 | 0 | (success) |
-| 1 | `IO_ERROR`, `CACHE_ERROR`, unknown |
+| 1 | `API_ERROR` (other HTTP 4xx), `INVALID_RESPONSE`, `PARTIAL_FAILURE`, `NOT_IMPLEMENTED`, `ABORTED`, `IO_ERROR`, `CACHE_ERROR` |
 | 2 | `CONFIG_NOT_FOUND`, `CONFIG_INVALID`, `CONFIG_PARSE_ERROR`, `PROFILE_NOT_FOUND` |
 | 3 | `NO_CREDENTIALS`, `INVALID_TOKEN` |
 | 4 | `INSUFFICIENT_SCOPE` |
-| 5 | `BAD_REQUEST`, `INVALID_ARGUMENT`, `MISSING_ARGUMENT`, `INVALID_JSON`, `INVALID_PROPERTY` |
+| 5 | `BAD_REQUEST`, `CONFLICT`, `INVALID_ARGUMENT`, `MISSING_ARGUMENT`, `INVALID_JSON`, `INVALID_PROPERTY` |
 | 6 | `NOT_FOUND` |
 | 7 | `RATE_LIMIT_EXCEEDED` |
 | 8 | `SERVER_ERROR` |
 | 9 | `NETWORK_ERROR` |
 | 10 | `TIMEOUT` |
+
+## HTTP Status Mapping
+
+| HTTP status | Error code | Exit code |
+|-------------|------------|-----------|
+| 400, 422 | `BAD_REQUEST` | 5 |
+| 401 | `INVALID_TOKEN` | 3 |
+| 403 | `INSUFFICIENT_SCOPE` | 4 |
+| 404 | `NOT_FOUND` | 6 |
+| 409 | `CONFLICT` | 5 |
+| 429 | `RATE_LIMIT_EXCEEDED` | 7 |
+| 5xx | `SERVER_ERROR` | 8 |
+| other 4xx | `API_ERROR` | 1 |
+
+Before an error is reported the client retries: 429 for every request (waiting for `Retry-After`; never for HubSpot's `DAILY` limit), and 502/503/504 or timeouts only for idempotent requests. Creates and merges are not repeated after an ambiguous failure.
+
+## Partial Failures
+
+Batch commands send inputs in chunks of 100 and try every chunk. If any input fails, the full report (with `status: "PARTIAL"` or `"FAILED"`, per-chunk results and HubSpot's per-item errors) is printed on stdout with `"success": false`, and the command exits 1 with `PARTIAL_FAILURE` on stderr. If every chunk failed for the same reason, the exit code is that error's code instead.
 
 ## Usage in Scripts
 

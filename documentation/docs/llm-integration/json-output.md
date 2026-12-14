@@ -251,7 +251,7 @@ hubspot crm contacts --help-json
         {
           "name": "--limit",
           "short": "-l",
-          "description": "Maximum results (1-100)",
+          "description": "Maximum results (above 100 pages automatically)",
           "default": "10"
         }
       ]

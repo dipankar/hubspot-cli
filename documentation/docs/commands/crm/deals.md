@@ -16,7 +16,8 @@ hubspot crm deals list [OPTIONS]
 
 | Option | Short | Description | Default |
 |--------|-------|-------------|---------|
-| `--limit` | `-l` | Maximum results (1-100) | 10 |
+| `--limit` | `-l` | Maximum results (above 100 pages automatically) | 10 |
+| `--all` | | Follow cursors and return every result | |
 | `--after` | | Pagination cursor | |
 | `--properties` | `-P` | Properties to include | |
 | `--archived` | | Include archived deals | false |

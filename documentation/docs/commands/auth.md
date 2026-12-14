@@ -6,10 +6,12 @@ Authentication management commands for hubspot-cli.
 
 ### auth status
 
-Check the current authentication status.
+Report where the token comes from and verify it with HubSpot
+(`GET /account-info/v3/details`).
 
 ```bash
-hubspot auth status
+hubspot auth status            # verifies the token
+hubspot auth status --offline  # no API call
 ```
 
 **Output:**
@@ -18,15 +20,20 @@ hubspot auth status
   "success": true,
   "data": {
     "authenticated": true,
-    "token_prefix": "pat-na1-***",
-    "profile": "default"
+    "auth_method": "private_access_token",
+    "token_configured": true,
+    "token_source": "env:HUBSPOT_ACCESS_TOKEN",
+    "profile": "default",
+    "verified": true,
+    "account": {"portalId": 123456, "accountType": "STANDARD", "timeZone": "US/Eastern"}
   }
 }
 ```
 
-### auth token
+Exits 0 when the token works or when no token is configured
+(`"authenticated": false`), and 3 (`INVALID_TOKEN`) when HubSpot rejects it.
 
-Manage the access token.
+### auth token
 
 #### Show Token (Masked)
 
@@ -34,61 +41,67 @@ Manage the access token.
 hubspot auth token --show
 ```
 
-**Output:**
 ```json
 {
   "success": true,
   "data": {
-    "token": "pat-na1-****-****-****-************",
-    "source": "environment"
+    "configured": true,
+    "token": "pat-na1-****",
+    "token_source": "config",
+    "profile": "default"
   }
 }
 ```
 
+Only the non-secret `pat-<region>-` prefix is ever printed.
+
 #### Set Token
 
-```bash
-hubspot auth token --set <TOKEN>
-```
+Store a token for the active profile in the config file. The file is
+written with mode 0600 (directory 0700) and existing comments are kept.
 
-Or interactively:
 ```bash
-hubspot auth token --set
-# Prompts for token input
+# From stdin: keeps the token out of shell history and `ps`
+printf %s "$TOKEN" | hubspot auth token --set -
+
+# Inline
+hubspot auth token --set pat-na1-...
+
+# For another profile
+printf %s "$SANDBOX_TOKEN" | hubspot --profile sandbox auth token --set -
 ```
 
 ### auth logout
 
-Clear stored credentials for the current profile.
+Remove the stored token for the active profile from the config file.
+Environment variables are not touched; the output notes if one is still set.
 
 ```bash
 hubspot auth logout
 ```
 
-**Options:**
-
-| Option | Description |
-|--------|-------------|
-| `--all` | Clear credentials for all profiles |
-
-**Output:**
 ```json
 {
   "success": true,
   "data": {
-    "message": "Credentials cleared for profile 'default'"
+    "removed_stored_token": true,
+    "profile": "default",
+    "config_file": "/home/me/.config/hubspot-cli/config.toml"
   }
 }
 ```
 
 ## Authentication Sources
 
-hubspot-cli checks for credentials in this order:
+For the active profile, the token is taken from:
 
-1. **Command-line argument** - `--token` flag (if supported)
-2. **Environment variable** - `HUBSPOT_ACCESS_TOKEN`
-3. **Profile config** - Token or env var name in profile settings
-4. **Config file** - Default profile settings
+1. **The profile's environment variable**: `access_token_env` in the
+   profile, which defaults to `HUBSPOT_ACCESS_TOKEN` for the `default` profile.
+2. **The profile's stored token**: `access_token` in the config file
+   (written by `auth token --set`).
+
+`--profile`/`HUBSPOT_PROFILE` must name a profile that exists in the config
+file, otherwise the command fails with `PROFILE_NOT_FOUND` (exit 2).
 
 ## Using Profiles
 

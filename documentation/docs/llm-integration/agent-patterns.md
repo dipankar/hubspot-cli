@@ -84,6 +84,7 @@ Iterate through all records:
 
 ```python
 def get_all_records(object_type, properties=None, batch_size=100):
+    # Simpler: `hubspot crm <object> list --all` follows every cursor itself.
     """Fetch all records of a type."""
     all_records = []
     cursor = None
@@ -188,39 +189,35 @@ class RateLimitedClient:
 
 ## Batch Operation Pattern
 
-Process records in batches:
+Use the batch commands rather than looping over single updates. They take
+any number of inputs, send them in chunks of 100, attempt every chunk, and
+report which inputs failed:
 
 ```python
-def batch_update(object_type, updates, batch_size=10):
-    """Update multiple records with rate limiting."""
-    results = []
+import json, subprocess
 
-    for i in range(0, len(updates), batch_size):
-        batch = updates[i:i + batch_size]
+def batch_update(object_type, updates):
+    """Update many records; returns (report, exit_code)."""
+    proc = subprocess.run(
+        ["hubspot", "crm", object_type, "batch-update", "--inputs", "-"],
+        input=json.dumps(updates), capture_output=True, text=True,
+    )
+    report = json.loads(proc.stdout)["data"] if proc.stdout else None
+    return report, proc.returncode
 
-        for update in batch:
-            id = update["id"]
-            properties = update["properties"]
-            props_json = json.dumps(properties)
-
-            result = run_cmd(
-                f"hubspot crm {object_type} update {id} --properties '{props_json}'"
-            )
-            results.append({"id": id, "result": result})
-
-        # Small delay between batches
-        time.sleep(0.5)
-
-    return results
-
-# Usage
 updates = [
     {"id": "123", "properties": {"lifecyclestage": "customer"}},
     {"id": "456", "properties": {"lifecyclestage": "customer"}},
-    {"id": "789", "properties": {"lifecyclestage": "customer"}},
 ]
-batch_update("contacts", updates)
+report, code = batch_update("contacts", updates)
+if code == 1 and report and report["status"] == "PARTIAL":
+    failed = [c for c in report["chunks"] if c["status"] != "ok"]
+    # each chunk has input_offset/inputs, so the failed inputs can be retried
 ```
+
+`--inputs -` reads the JSON array from stdin and `--inputs @file.json`
+reads it from a file, which avoids command-line length limits. Preview the
+requests with `hubspot --dry-run crm contacts batch-update --inputs @file.json`.
 
 ## Error Recovery Pattern
 

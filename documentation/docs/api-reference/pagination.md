@@ -43,14 +43,29 @@ Pagination info is in the `paging` object:
 
 ### --limit
 
-Maximum records per page (1-100):
+Maximum number of records to return. HubSpot pages hold at most 100
+records, so larger values are fetched across several pages automatically:
 
 ```bash
-hubspot crm contacts list --limit 10   # Small pages
-hubspot crm contacts list --limit 100  # Maximum
+hubspot crm contacts list --limit 10    # one request
+hubspot crm contacts list --limit 250   # three requests (100 + 100 + 50)
 ```
 
-Default: 10
+Default: 10. The returned `next_cursor` points at the first record not
+returned, so passing it to `--after` continues without gaps or duplicates.
+
+### --all
+
+Follow `paging.next.after` until HubSpot reports no further page:
+
+```bash
+hubspot crm contacts list --all -P email,lifecyclestage
+hubspot crm deals search --filter-groups '[...]' --all   # search stops at 10,000 results
+```
+
+`--all` is available on `list` for every object type, on `search`, and on
+`crm owners list`. Requests are throttled client-side and 429 responses are
+retried, so long iterations do not need their own rate-limit handling.
 
 ### --after
 
@@ -249,7 +264,7 @@ def paginate_with_rate_check():
         # Check rate limits periodically
         if len(contacts) % 500 == 0:
             limits = run_cmd("hubspot discover rate-limits")
-            if limits["data"]["secondly"]["remaining"] < 10:
+            if (limits["data"]["headers"].get("interval_remaining") or 100) < 10:
                 time.sleep(10)
 
         # Fetch page
@@ -292,7 +307,7 @@ with ThreadPoolExecutor(max_workers=3) as executor:
 
 ## Limitations
 
-- Maximum 100 records per page
+- Maximum 100 records per request (larger `--limit` values page automatically)
+- Search endpoints stop paging at 10,000 results
 - Cursors are opaque strings (don't parse them)
 - Cursors may expire after some time
-- Deep pagination (>10,000 records) may be slow

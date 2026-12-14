@@ -12,10 +12,10 @@ Unofficial. Not affiliated with or endorsed by HubSpot.
 CLIs built for people print tables, colours and prompts. Agents and scripts need stable JSON, error codes they can branch on, and a way to discover what exists. `hubspot` provides:
 
 - **JSON envelope on every command**: `{"success": ..., "data": ..., "paging": ...}`; errors carry a code (e.g. `RATE_LIMIT_EXCEEDED`), suggestions and retry hints.
-- **CRM objects**: contacts, companies, deals, tickets, products, quotes, line items and custom objects, with associations, properties, pipelines and owners; batch create/update of up to 100 records.
+- **CRM objects**: contacts, companies, deals, tickets, products, quotes, line items and custom objects, with associations, properties, pipelines and owners; batch create/update/read of any size (sent in chunks of 100, with a per-chunk report) and merge.
 - **Discovery**: `hubspot discover` lists objects, properties and rate-limit status at runtime.
 - **Claude integrations**: `skill-install` installs eight Claude Code skills; `mcp serve` exposes CRM operations as MCP tools.
-- **Operational basics**: named profiles for several portals, response caching (metadata 1 h, objects 5 min), retries with exponential backoff, `--dry-run`, documented exit codes.
+- **Operational basics**: named profiles for several portals, `--limit`/`--all` pagination that follows HubSpot's cursors, retries with backoff that honour `Retry-After` and never repeat a create after an ambiguous failure, `--dry-run` that prints the exact request instead of sending it, documented exit codes.
 
 ## Install
 
@@ -57,7 +57,7 @@ hubspot discover properties contacts
 hubspot <domain> <object> <action> [options]
   domain:  crm, auth, discover, config, mcp, skill-install
   object:  contacts, companies, deals, tickets, products, quotes, line-items, custom-objects, ...
-  action:  list, get, create, update, delete, search, batch-create, batch-update
+  action:  list, get, create, update, delete, search, batch-create, batch-update, batch-read, merge
 ```
 
 ### Output and errors
@@ -67,10 +67,11 @@ hubspot <domain> <object> <action> [options]
   "success": false,
   "error": {
     "code": "RATE_LIMIT_EXCEEDED",
-    "message": "API rate limit exceeded",
+    "message": "API rate limit exceeded (TEN_SECONDLY_ROLLING)",
+    "hint": "Wait 10 seconds before retrying",
     "category": "rate_limit",
-    "suggestions": ["Wait 60 seconds before retrying", "Use batch operations to reduce API calls"],
-    "retry": { "retryable": true, "retry_after_seconds": 60 }
+    "suggestions": ["Wait 10 seconds before retrying", "Use batch operations to reduce API calls"],
+    "retry": { "retryable": true, "retry_after_seconds": 10 }
   }
 }
 ```
@@ -84,7 +85,9 @@ hubspot <domain> <object> <action> [options]
 | 2 | Configuration error | 8 | Server error |
 | 3 | Authentication failed | 9 | Network error |
 | 4 | Authorization failed | 10 | Timeout |
-| 5 | Validation error | | |
+| 5 | Validation error (incl. HTTP 400/409) | | |
+
+Errors go to stderr as one line of JSON (`--output json`), so stdout only ever carries results. HTTP statuses map to codes as 401→3, 403→4, 404→6, 400/409→5, 429→7, 5xx→8, other 4xx→1. Command-line usage errors from the argument parser also exit 2. A batch where some inputs fail prints its report on stdout and exits 1 (`PARTIAL_FAILURE`).
 
 ### More examples
 
@@ -92,11 +95,16 @@ hubspot <domain> <object> <action> [options]
 # Specific properties
 hubspot crm contacts get 12345 -P email,phone,company
 
-# Batch create (up to 100)
+# Batch create (any size; sent in chunks of 100)
 hubspot crm contacts batch-create --inputs '[
   {"properties":{"email":"a@example.com","firstname":"Alice"}},
   {"properties":{"email":"b@example.com","firstname":"Bob"}}
 ]'
+hubspot crm contacts batch-create --inputs @contacts.json
+
+# Every page / preview a write without sending it
+hubspot crm deals list --all -P dealname,amount
+hubspot --dry-run crm contacts update 12345 --properties '{"lifecyclestage":"customer"}'
 
 # Tickets
 hubspot crm tickets create --subject "Integration issue" --content "API timeouts" --priority "HIGH"
@@ -149,16 +157,18 @@ Tool catalogue: [documentation/docs/llm-integration/mcp.md](documentation/docs/l
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HUBSPOT_ACCESS_TOKEN` | Private app token | *required* |
+| `HUBSPOT_ACCESS_TOKEN` | Private app token (takes precedence over a stored token) | *required unless stored* |
 | `HUBSPOT_PROFILE` | Active profile name | `default` |
 | `HUBSPOT_OUTPUT_FORMAT` | `json`, `json-pretty`, `table`, `csv` | `json` |
 | `HUBSPOT_NO_CACHE` | Disable caching | `false` |
+| `HUBSPOT_CONFIG_FILE` | Config file path | see below |
 
-Config file: `~/.config/hubspot-cli/config.toml` (profiles, API timeout and retries, cache TTLs). See [configuration docs](documentation/docs/configuration/).
+Config file: `~/.config/hubspot-cli/config.toml` (profiles, API timeout and retries, cache TTLs). `printf %s "$TOKEN" | hubspot auth token --set -` stores a token there for the active profile; `hubspot auth status` verifies it with HubSpot. See [configuration docs](documentation/docs/configuration/).
 
 ### Security
 
-- Access tokens are held in `secrecy::SecretString` and are not written to logs or error output.
+- Access tokens are held in `secrecy::SecretString` and are not written to logs, error output or `--dry-run` output; `auth token --show` prints only the `pat-<region>-` prefix.
+- The config file is written with mode 0600; loading warns if a file holding a token is readable by others.
 - Cache directories are scoped per account to prevent cross-portal leakage.
 - CI is configured to run `cargo audit` and `cargo-deny`.
 

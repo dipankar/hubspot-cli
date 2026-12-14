@@ -21,7 +21,7 @@ Set `HUBSPOT_ACCESS_TOKEN`. Optional `--profile <name>`.
 | Create ad-hoc | `hubspot crm line-items create --properties '{"name":"Custom service","quantity":"1","price":"2500.00"}'` |
 | Update quantity | `hubspot crm line-items update 12345 --properties '{"quantity":"5"}'` |
 | Delete | `hubspot crm line-items delete 12345 --yes` |
-| Search | `hubspot crm line-items search --filter-groups '[{"filters":[{"propertyName":"hs_product_id","operator":"EQ","value":"1001"}]}]'` |
+| List all | `hubspot crm line-items list --all -P name,quantity,price,hs_product_id` |
 
 ## Common properties
 
