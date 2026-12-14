@@ -72,3 +72,13 @@ This project is not published to npm (the `hubspot-cli` npm name belongs to anot
 ## License
 
 By contributing, you agree that your contributions will be licensed under the MIT License.
+
+## Finding work
+
+Open work for this project is on the public roadmap board: https://github.com/users/dipankar/projects/4
+
+- `good first issue`: small and well defined, a good first contribution
+- `help wanted`: the maintainer would welcome a contribution
+- `agent-ready`: scoped with file pointers and acceptance criteria, suitable for a coding agent (see [AGENTS.md](AGENTS.md))
+
+Comment on an issue to claim it before you start. If you'd like mentoring while you contribute, see the [Open Source Mentorship Programme](https://github.com/dipankar/.github/discussions/2). The general guide for all of these CLIs is at https://github.com/dipankar/.github/blob/main/CONTRIBUTING.md.
