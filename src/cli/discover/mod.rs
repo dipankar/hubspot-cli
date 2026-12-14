@@ -142,18 +142,17 @@ pub enum DiscoverSubcommand {
 
     /// Show current rate limit status.
     ///
-    /// Displays API rate limit information including daily and per-second
-    /// limits, current usage, and reset times.
+    /// Calls GET /account-info/v3/api-usage/daily/private-apps for the
+    /// daily usage and limit, and reports the X-HubSpot-RateLimit-* headers
+    /// from that response along with the client-side throttle settings.
     ///
     /// OUTPUT:
     ///   {
     ///     "success": true,
     ///     "data": {
-    ///       "daily_limit": 650000,
-    ///       "daily_remaining": 649500,
-    ///       "daily_reset_at": "2024-01-16T00:00:00Z",
-    ///       "secondly_limit": 190,
-    ///       "subscription_tier": "professional"
+    ///       "daily_usage": [{"name": "...", "usageLimit": 250000, "currentUsage": 1200, "resetsAt": "..."}],
+    ///       "headers": {"daily_limit": 250000, "daily_remaining": 248800, "interval_max": 100, ...},
+    ///       "client_throttle": {"requests_per_second": 9, "burst": 10, "max_retries": 3}
     ///     }
     ///   }
     ///
@@ -162,27 +161,10 @@ pub enum DiscoverSubcommand {
     #[command(alias = "rate-limit")]
     RateLimits,
 
-    /// List available API scopes.
+    /// List common CRM API scopes.
     ///
-    /// Shows what API scopes are available and which ones your current
-    /// access token has. Useful for understanding permission requirements.
-    ///
-    /// OUTPUT:
-    ///   {
-    ///     "success": true,
-    ///     "data": {
-    ///       "current_scopes": [
-    ///         "crm.objects.contacts.read",
-    ///         "crm.objects.contacts.write"
-    ///       ],
-    ///       "all_scopes": [
-    ///         {
-    ///           "name": "crm.objects.contacts.read",
-    ///           "description": "Read contact records"
-    ///         }
-    ///       ]
-    ///     }
-    ///   }
+    /// Prints a static reference list of frequently needed scopes. It does
+    /// not inspect the scopes granted to your token.
     ///
     /// EXAMPLE:
     ///   hubspot discover scopes
@@ -213,21 +195,10 @@ pub enum DiscoverSubcommand {
     ///   hubspot discover pipelines deals
     Pipelines(PipelinesArgs),
 
-    /// Show account information.
+    /// Show account details.
     ///
-    /// Displays information about the authenticated HubSpot account.
-    ///
-    /// OUTPUT:
-    ///   {
-    ///     "success": true,
-    ///     "data": {
-    ///       "portal_id": "123456",
-    ///       "portal_name": "My Company",
-    ///       "time_zone": "America/New_York",
-    ///       "currency": "USD",
-    ///       "subscription_type": "professional"
-    ///     }
-    ///   }
+    /// Calls GET /account-info/v3/details and returns HubSpot's response
+    /// (portalId, accountType, timeZone, companyCurrency, uiDomain, ...).
     ///
     /// EXAMPLE:
     ///   hubspot discover account

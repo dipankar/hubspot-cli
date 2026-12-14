@@ -2303,12 +2303,21 @@ async fn handle_discover_command(
         }
 
         DiscoverSubcommand::RateLimits => {
+            // Daily usage for private apps; the response headers of this
+            // call also carry the current rolling-window limits.
+            let usage: serde_json::Value = api_client
+                .get("/account-info/v3/api-usage/daily/private-apps")
+                .await?;
             let info = api_client.get_rate_limit_info().await;
+            let settings = api_client.settings();
             let result = serde_json::json!({
-                "daily_limit": info.daily_limit,
-                "daily_remaining": info.daily_remaining,
-                "secondly_limit": info.secondly_limit.unwrap_or(190),
-                "note": "Rate limit info is updated from response headers"
+                "daily_usage": usage,
+                "headers": info,
+                "client_throttle": {
+                    "requests_per_second": settings.rate_limit_per_second,
+                    "burst": settings.rate_limit_burst,
+                    "max_retries": settings.max_retries,
+                },
             });
             formatter.print_success(&result)
         }
@@ -2341,11 +2350,8 @@ async fn handle_discover_command(
         }
 
         DiscoverSubcommand::Account => {
-            let result = serde_json::json!({
-                "note": "Account info requires additional API calls",
-                "suggestion": "Use 'hubspot auth status' to check authentication"
-            });
-            formatter.print_success(&result)
+            let account: serde_json::Value = api_client.get("/account-info/v3/details").await?;
+            formatter.print_success(&account)
         }
     }
 }

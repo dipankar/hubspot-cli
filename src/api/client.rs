@@ -418,6 +418,11 @@ impl ApiClient {
         self.rate_limit_info.read().await.clone()
     }
 
+    /// The API settings in effect (base URL, retry and throttle settings).
+    pub fn settings(&self) -> &ApiSettings {
+        &self.settings
+    }
+
     /// Get the cache manager.
     pub fn cache(&self) -> &CacheManager {
         &self.cache

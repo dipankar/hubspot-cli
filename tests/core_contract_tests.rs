@@ -652,3 +652,34 @@ async fn unknown_profile_is_a_config_error() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(stderr_json(&out)["error"]["code"], "PROFILE_NOT_FOUND");
 }
+
+#[tokio::test]
+async fn discover_rate_limits_reports_usage_and_headers() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/account-info/v3/api-usage/daily/private-apps"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("X-HubSpot-RateLimit-Max", "100")
+                .insert_header("X-HubSpot-RateLimit-Remaining", "97")
+                .insert_header("X-HubSpot-RateLimit-Daily", "250000")
+                .set_body_json(json!([{"name": "private-apps-api-calls-daily", "usageLimit": 250000, "currentUsage": 10}])),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let out = hubspot(&server)
+        .args(["discover", "rate-limits"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = stdout_json(&out);
+    assert_eq!(v["data"]["headers"]["interval_max"], 100);
+    assert_eq!(v["data"]["headers"]["interval_remaining"], 97);
+    assert_eq!(v["data"]["daily_usage"][0]["usageLimit"], 250000);
+}

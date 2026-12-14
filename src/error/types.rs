@@ -601,19 +601,32 @@ impl ErrorResponse {
                 resource_id,
             } => ErrorInfo {
                 code: "NOT_FOUND".to_string(),
-                message: format!("{} with id '{}' not found", resource_type, resource_id),
+                // The HTTP layer only knows the path ("resource"); record
+                // commands replace it with the object type and ID.
+                message: if resource_type == "resource" {
+                    format!("Not found: {}", resource_id)
+                } else {
+                    format!("{} with id '{}' not found", resource_type, resource_id)
+                },
                 hint: None,
                 category: ErrorCategory::NotFound,
                 http_status: Some(404),
                 request_id: None,
-                suggestions: vec![
-                    format!("Verify the {} ID is correct", resource_type),
-                    format!(
-                        "Use 'hubspot crm {} list' to find valid IDs",
-                        resource_type.to_lowercase()
-                    ),
-                    "Check if the resource was deleted".to_string(),
-                ],
+                suggestions: if resource_type == "resource" {
+                    vec![
+                        "Check the object type and ID in the command".to_string(),
+                        "Run 'hubspot discover objects' to list object types".to_string(),
+                    ]
+                } else {
+                    vec![
+                        format!("Verify the {} ID is correct", resource_type),
+                        format!(
+                            "Use 'hubspot crm {} list' to find valid IDs",
+                            resource_type.to_lowercase().replace('_', "-")
+                        ),
+                        "Check if the record was deleted (archived)".to_string(),
+                    ]
+                },
                 docs_url: None,
                 retry: None,
                 field_errors: None,

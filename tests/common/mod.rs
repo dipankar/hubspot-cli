@@ -304,7 +304,7 @@ impl HubspotMock {
     /// Mount a mock for rate-limit headers endpoint.
     pub async fn mock_rate_limit_headers(&self) {
         Mock::given(method("GET"))
-            .and(path("/integrations/v1/limit/daily"))
+            .and(path("/account-info/v3/api-usage/daily/private-apps"))
             .and(header("authorization", "Bearer test-token"))
             .respond_with(
                 ResponseTemplate::new(200)
