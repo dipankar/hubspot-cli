@@ -16,40 +16,60 @@ pub struct AuthCommand {
 pub enum AuthSubcommand {
     /// Check authentication status.
     ///
-    /// Verifies the current access token is valid and shows account info.
+    /// Reports where the token comes from (environment or config file) and,
+    /// unless --offline is given, verifies it with HubSpot by fetching the
+    /// account details (GET /account-info/v3/details).
+    ///
+    /// Exit codes: 0 when the token works or no token is configured
+    /// (see "authenticated"), 3 when HubSpot rejects the token.
     ///
     /// OUTPUT:
     ///   {
     ///     "success": true,
     ///     "data": {
     ///       "authenticated": true,
-    ///       "portal_id": "123456",
-    ///       "portal_name": "My Company",
-    ///       "scopes": ["crm.objects.contacts.read", ...],
-    ///       "token_valid": true
+    ///       "token_configured": true,
+    ///       "token_source": "env:HUBSPOT_ACCESS_TOKEN",
+    ///       "profile": "default",
+    ///       "verified": true,
+    ///       "account": {"portalId": 123456, "accountType": "STANDARD", ...}
     ///     }
     ///   }
     ///
-    /// EXAMPLE:
+    /// EXAMPLES:
     ///   hubspot auth status
-    Status,
+    ///   hubspot auth status --offline
+    Status(AuthStatusArgs),
 
     /// Manage access token.
     ///
-    /// Set or view the private access token used for authentication.
+    /// Show the masked token, or store a new private app token in the
+    /// config file (written with 0600 permissions). The HUBSPOT_ACCESS_TOKEN
+    /// environment variable, when set, takes precedence over the stored
+    /// token for the default profile.
     ///
     /// EXAMPLES:
-    ///   Show current token:  hubspot auth token --show
-    ///   Set new token:       hubspot auth token --set pat-xxx
+    ///   Show current token:   hubspot auth token --show
+    ///   Store from stdin:     printf %s "$TOKEN" | hubspot auth token --set -
+    ///   Store inline:         hubspot auth token --set pat-na1-...
     Token(TokenArgs),
 
-    /// Clear stored credentials.
+    /// Remove the stored token from the config file.
     ///
-    /// Removes the stored access token from configuration.
+    /// Only removes a token saved with `auth token --set` (or written into
+    /// the config by hand). Environment variables are not affected.
     ///
     /// EXAMPLE:
     ///   hubspot auth logout
     Logout,
+}
+
+/// Arguments for `auth status`.
+#[derive(Debug, Args, Default)]
+pub struct AuthStatusArgs {
+    /// Skip the API call; only report whether a token is configured.
+    #[arg(long, help = "Do not contact HubSpot")]
+    pub offline: bool,
 }
 
 /// Arguments for the token command.
@@ -59,10 +79,15 @@ pub struct TokenArgs {
     #[arg(long, help = "Show current token (masked)")]
     pub show: bool,
 
-    /// Set a new access token.
+    /// Store a new access token in the config file for the active profile.
     ///
-    /// The token should be a HubSpot private access token.
+    /// Pass `-` to read the token from stdin, which keeps it out of shell
+    /// history and process listings.
     /// Generate one at: https://app.hubspot.com/private-apps/
-    #[arg(long, value_name = "TOKEN", help = "Set new access token")]
+    #[arg(
+        long,
+        value_name = "TOKEN|-",
+        help = "Store access token (- reads stdin)"
+    )]
     pub set: Option<String>,
 }

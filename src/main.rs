@@ -106,8 +106,8 @@ async fn run(cli: Cli) -> Result<()> {
     // Load configuration
     let settings = load_config()?;
 
-    // Get the active profile
-    let profile = settings.active_profile(cli.global.profile.as_deref());
+    // Get the active profile (an explicitly named one must exist)
+    let (profile_name, profile) = settings.resolve_profile(cli.global.profile.as_deref())?;
 
     // Create auth provider
     let auth: Arc<dyn crate::auth::AuthProvider> =
@@ -144,7 +144,9 @@ async fn run(cli: Cli) -> Result<()> {
 
     // Dispatch to command handler
     match cli.command {
-        Command::Auth(cmd) => handle_auth_command(cmd, auth, &formatter).await,
+        Command::Auth(cmd) => {
+            handle_auth_command(cmd, auth, api_client, &profile_name, profile, &formatter).await
+        }
         Command::Crm(cmd) => handle_crm_command(cmd, api_client, &cli.global, &formatter).await,
         Command::Discover(cmd) => handle_discover_command(cmd, api_client, &formatter).await,
         Command::Config(cmd) => handle_config_command(cmd, &settings, profile, &formatter).await,
@@ -199,54 +201,126 @@ fn print_json_help(command: &Command, formatter: &Formatter) -> Result<()> {
 async fn handle_auth_command(
     cmd: cli::auth::AuthCommand,
     auth: Arc<dyn crate::auth::AuthProvider>,
+    api_client: Arc<ApiClient>,
+    profile_name: &str,
+    profile: &config::ProfileSettings,
     formatter: &Formatter,
 ) -> Result<()> {
     use crate::cli::auth::AuthSubcommand;
 
     match cmd.command {
-        AuthSubcommand::Status => {
+        AuthSubcommand::Status(args) => {
             let is_configured = auth.is_configured();
-            let auth_method = auth.auth_method();
-
-            let status = serde_json::json!({
+            let mut status = serde_json::json!({
                 "authenticated": is_configured,
-                "auth_method": auth_method,
+                "auth_method": auth.auth_method(),
                 "token_configured": is_configured,
+                "token_source": profile.token_source(),
+                "profile": profile_name,
             });
+
+            if is_configured && !args.offline {
+                let details: Result<serde_json::Value> =
+                    api_client.get("/account-info/v3/details").await;
+                match details {
+                    Ok(account) => {
+                        status["verified"] = serde_json::json!(true);
+                        status["account"] = account;
+                    }
+                    // HubSpot accepted the token but this app lacks access to
+                    // account details: the token itself is valid.
+                    Err(HubspotError::Auth(crate::error::AuthError::InsufficientScope {
+                        ..
+                    })) => {
+                        status["verified"] = serde_json::json!(true);
+                        status["note"] = serde_json::json!(
+                            "Token accepted; account details are not available to this app"
+                        );
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
 
             formatter.print_success(&status)
         }
         AuthSubcommand::Token(args) => {
-            if args.show {
-                let masked = if auth.is_configured() {
-                    "****...****".to_string()
+            if let Some(token) = args.set {
+                let token = if token == "-" {
+                    let mut buf = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
+                    buf
                 } else {
-                    "Not configured".to_string()
+                    token
                 };
-
-                let result = serde_json::json!({
-                    "token": masked,
-                    "configured": auth.is_configured(),
+                let token = token.trim().to_string();
+                if !crate::auth::validate_token_format(&token) {
+                    return Err(HubspotError::Validation(
+                        crate::error::ValidationError::InvalidArgument {
+                            argument: "set".to_string(),
+                            value: "<redacted>".to_string(),
+                            message: "this does not look like a HubSpot access token".to_string(),
+                            suggestion:
+                                "Copy the private app token (pat-...) from https://app.hubspot.com/private-apps/"
+                                    .to_string(),
+                        },
+                    ));
+                }
+                let path = config::Settings::config_file();
+                crate::auth::store::set_profile_token(&path, profile_name, &token)?;
+                let overridden_by = profile
+                    .access_token_env
+                    .as_ref()
+                    .filter(|var| {
+                        std::env::var(var)
+                            .map(|v| !v.trim().is_empty())
+                            .unwrap_or(false)
+                    })
+                    .cloned();
+                let mut result = serde_json::json!({
+                    "stored": true,
+                    "profile": profile_name,
+                    "config_file": path.display().to_string(),
+                    "token": crate::auth::mask_token(&token),
                 });
-                formatter.print_success(&result)
-            } else if let Some(token) = args.set {
-                let result = serde_json::json!({
-                    "message": "Token validation successful",
-                    "suggestion": "Set HUBSPOT_ACCESS_TOKEN environment variable",
-                    "token_length": token.len(),
-                });
+                if let Some(var) = overridden_by {
+                    result["note"] = serde_json::json!(format!(
+                        "{} is set and takes precedence over the stored token",
+                        var
+                    ));
+                }
                 formatter.print_success(&result)
             } else {
+                let token = profile.get_access_token();
                 let result = serde_json::json!({
-                    "message": "Use --show to view token or --set to set a new token"
+                    "configured": token.is_some(),
+                    "token": token
+                        .as_ref()
+                        .map(|t| crate::auth::mask_token(secrecy::ExposeSecret::expose_secret(t))),
+                    "token_source": profile.token_source(),
+                    "profile": profile_name,
                 });
                 formatter.print_success(&result)
             }
         }
         AuthSubcommand::Logout => {
-            let result = serde_json::json!({
-                "message": "To logout, unset HUBSPOT_ACCESS_TOKEN environment variable"
+            let path = config::Settings::config_file();
+            let removed = crate::auth::store::remove_profile_token(&path, profile_name)?;
+            let mut result = serde_json::json!({
+                "removed_stored_token": removed,
+                "profile": profile_name,
+                "config_file": path.display().to_string(),
             });
+            if let Some(var) = &profile.access_token_env {
+                if std::env::var(var)
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    result["note"] = serde_json::json!(format!(
+                        "{} is still set in the environment; unset it to fully log out",
+                        var
+                    ));
+                }
+            }
             formatter.print_success(&result)
         }
     }
@@ -2147,12 +2221,13 @@ async fn handle_properties_command(
                 .await?;
             formatter.print_success(&property)
         }
-        _ => {
-            let result = serde_json::json!({
-                "message": "This property command is not yet implemented"
-            });
-            formatter.print_success(&result)
-        }
+        PropertySubcommand::Create(_)
+        | PropertySubcommand::Update(_)
+        | PropertySubcommand::Delete(_) => Err(HubspotError::Unsupported {
+            message: "Creating, updating and deleting properties is not implemented yet"
+                .to_string(),
+            suggestion: "Manage property definitions in HubSpot settings".to_string(),
+        }),
     }
 }
 
@@ -2340,20 +2415,21 @@ async fn handle_config_command(
             formatter.print_success(&result)
         }
 
-        ConfigSubcommand::Set(_args) => {
-            let result = serde_json::json!({
-                "message": "Config set not yet implemented. Edit config file directly.",
-                "config_file": config::Settings::config_file().display().to_string(),
-            });
-            formatter.print_success(&result)
-        }
+        ConfigSubcommand::Set(_args) => Err(HubspotError::Unsupported {
+            message: "config set is not implemented yet".to_string(),
+            suggestion: format!(
+                "Edit {} directly (run 'hubspot config init' to create it)",
+                config::Settings::config_file().display()
+            ),
+        }),
 
-        ConfigSubcommand::Reset(_args) => {
-            let result = serde_json::json!({
-                "message": "Config reset is not yet implemented",
-            });
-            formatter.print_success(&result)
-        }
+        ConfigSubcommand::Reset(_args) => Err(HubspotError::Unsupported {
+            message: "config reset is not implemented yet".to_string(),
+            suggestion: format!(
+                "Delete {} and run 'hubspot config init'",
+                config::Settings::config_file().display()
+            ),
+        }),
 
         ConfigSubcommand::ClearCache(args) => {
             if args.all_accounts {
@@ -2383,9 +2459,27 @@ async fn handle_config_command(
                 });
                 formatter.print_success(&result)
             } else {
+                use crate::cache::CacheCategory;
+                let account_token = profile.get_access_token();
+                let cache = CacheManager::new(
+                    settings.cache.clone(),
+                    account_token
+                        .as_ref()
+                        .map(secrecy::ExposeSecret::expose_secret),
+                )?;
+                let mut cleared = Vec::new();
+                if args.metadata {
+                    cache.clear_category(CacheCategory::Metadata).await?;
+                    cleared.push("metadata");
+                }
+                if args.objects {
+                    cache.clear_category(CacheCategory::Objects).await?;
+                    cache.clear_category(CacheCategory::Search).await?;
+                    cleared.push("objects");
+                }
                 let result = serde_json::json!({
-                    "message": "Partial cache clear not yet implemented",
-                    "suggestion": "Use --all to clear cache for current account, or --all-accounts to clear all"
+                    "cleared": cleared,
+                    "account_id": cache.account_id(),
                 });
                 formatter.print_success(&result)
             }

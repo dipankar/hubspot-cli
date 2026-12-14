@@ -521,3 +521,134 @@ async fn owners_list_all() {
     );
     assert_eq!(stdout_json(&out)["data"].as_array().unwrap().len(), 101);
 }
+
+// ---- Auth ----
+
+fn hubspot_with_config(server: &MockServer, config: &std::path::Path) -> Command {
+    let mut cmd = assert_cmd::cargo_bin_cmd!("hubspot");
+    cmd.env("HUBSPOT_API_BASE_URL", server.uri())
+        .env("HUBSPOT_NO_CACHE", "true")
+        .env("HUBSPOT_CONFIG_FILE", config)
+        .env_remove("HUBSPOT_ACCESS_TOKEN")
+        .env_remove("HUBSPOT_PROFILE");
+    cmd
+}
+
+#[tokio::test]
+async fn auth_status_verifies_token() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/account-info/v3/details"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"portalId": 42})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let out = hubspot(&server).args(["auth", "status"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = stdout_json(&out);
+    assert_eq!(v["data"]["verified"], true);
+    assert_eq!(v["data"]["account"]["portalId"], 42);
+    assert_eq!(v["data"]["token_source"], "env:HUBSPOT_ACCESS_TOKEN");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("test-token"));
+}
+
+#[tokio::test]
+async fn auth_status_rejected_token_exits_3() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+
+    let out = hubspot(&server).args(["auth", "status"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(stderr_json(&out)["error"]["code"], "INVALID_TOKEN");
+}
+
+#[tokio::test]
+async fn auth_status_offline_makes_no_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let out = hubspot(&server)
+        .args(["auth", "status", "--offline"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(stdout_json(&out)["data"]["token_configured"], true);
+}
+
+#[tokio::test]
+async fn token_set_from_stdin_writes_private_config_and_env_wins() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("hubspot").join("config.toml");
+
+    let out = hubspot_with_config(&server, &config)
+        .args(["auth", "token", "--set", "-"])
+        .write_stdin(concat!("pat-na1-", "11111111-2222-3333-4444-555555555555\n"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(!printed.contains("11111111"), "token must not be printed");
+    assert_eq!(stdout_json(&out)["data"]["token"], "pat-na1-****");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&config).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // The stored token is used...
+    let out = hubspot_with_config(&server, &config)
+        .args(["auth", "status", "--offline"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout_json(&out)["data"]["token_source"], "config");
+
+    // ...unless HUBSPOT_ACCESS_TOKEN is set.
+    let out = hubspot_with_config(&server, &config)
+        .env("HUBSPOT_ACCESS_TOKEN", "pat-na1-env-token-000000000")
+        .args(["auth", "status", "--offline"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout_json(&out)["data"]["token_source"],
+        "env:HUBSPOT_ACCESS_TOKEN"
+    );
+
+    // Logout removes it again.
+    let out = hubspot_with_config(&server, &config)
+        .args(["auth", "logout"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout_json(&out)["data"]["removed_stored_token"], true);
+    assert!(!std::fs::read_to_string(&config)
+        .unwrap()
+        .contains("pat-na1-1111"));
+}
+
+#[tokio::test]
+async fn unknown_profile_is_a_config_error() {
+    let server = MockServer::start().await;
+    let out = hubspot(&server)
+        .args(["--profile", "nope", "crm", "contacts", "list"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["error"]["code"], "PROFILE_NOT_FOUND");
+}

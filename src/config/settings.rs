@@ -135,8 +135,10 @@ impl Default for ApiSettings {
             max_retries: 3,
             retry_delay_ms: 500,
             max_retry_delay_ms: 30000,
-            rate_limit_per_second: 15,
-            rate_limit_burst: 30,
+            // HubSpot: 100 requests / 10 s for private apps on Free/Starter
+            // (190 on Pro/Enterprise). 9/s with a burst of 10 stays under it.
+            rate_limit_per_second: 9,
+            rate_limit_burst: 10,
         }
     }
 }
@@ -261,21 +263,31 @@ pub struct ProfileSettings {
 }
 
 impl ProfileSettings {
-    /// Get the access token, checking both direct value and environment variable.
+    /// Get the access token. The profile's environment variable wins over a
+    /// token stored in the config file, so `HUBSPOT_ACCESS_TOKEN=... hubspot`
+    /// always uses the token given on the command line.
     pub fn get_access_token(&self) -> Option<SecretString> {
-        // First try direct token
-        if let Some(ref token) = self.access_token {
-            if !token.expose_secret().is_empty() {
-                return Some(token.clone());
+        self.token_with_source().map(|(token, _)| token)
+    }
+
+    /// Where the token comes from: `env:<VAR>` or `config`.
+    pub fn token_source(&self) -> Option<String> {
+        self.token_with_source().map(|(_, source)| source)
+    }
+
+    fn token_with_source(&self) -> Option<(SecretString, String)> {
+        if let Some(ref env_var) = self.access_token_env {
+            if let Ok(token) = std::env::var(env_var) {
+                let token = token.trim().to_string();
+                if !token.is_empty() {
+                    return Some((SecretString::new(token.into()), format!("env:{}", env_var)));
+                }
             }
         }
 
-        // Then try environment variable
-        if let Some(ref env_var) = self.access_token_env {
-            if let Ok(token) = std::env::var(env_var) {
-                if !token.is_empty() {
-                    return Some(SecretString::new(token.into()));
-                }
+        if let Some(ref token) = self.access_token {
+            if !token.expose_secret().trim().is_empty() {
+                return Some((token.clone(), "config".to_string()));
             }
         }
 
@@ -284,6 +296,26 @@ impl ProfileSettings {
 }
 
 impl Settings {
+    /// Resolve the profile to use. A profile named explicitly (via
+    /// `--profile`/`HUBSPOT_PROFILE`) must exist in the config.
+    pub fn resolve_profile(
+        &self,
+        profile_name: Option<&str>,
+    ) -> crate::error::Result<(String, &ProfileSettings)> {
+        let name = profile_name.unwrap_or(&self.default_profile);
+        match self.profiles.get(name) {
+            Some(p) => Ok((name.to_string(), p)),
+            None if profile_name.is_none() => {
+                Ok((name.to_string(), self.active_profile(Some(name))))
+            }
+            None => Err(crate::error::HubspotError::Config(
+                crate::error::ConfigError::ProfileNotFound {
+                    profile: name.to_string(),
+                },
+            )),
+        }
+    }
+
     /// Get the active profile settings.
     pub fn active_profile(&self, profile_name: Option<&str>) -> &ProfileSettings {
         let name = profile_name.unwrap_or(&self.default_profile);

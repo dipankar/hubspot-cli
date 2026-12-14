@@ -14,7 +14,9 @@ fn hubspot_with_mock(mock: &HubspotMock) -> Command {
     let mut cmd = assert_cmd::cargo_bin_cmd!("hubspot");
     cmd.env("HUBSPOT_ACCESS_TOKEN", "test-token")
         .env("HUBSPOT_API_BASE_URL", mock.url())
-        .env("HUBSPOT_NO_CACHE", "true");
+        .env("HUBSPOT_NO_CACHE", "true")
+        .env("HUBSPOT_CONFIG_FILE", "/nonexistent/hubspot-cli-test.toml")
+        .env_remove("HUBSPOT_PROFILE");
     cmd
 }
 

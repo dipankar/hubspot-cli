@@ -59,6 +59,7 @@ impl From<&HubspotError> for ExitCode {
             HubspotError::Io(_) => ExitCode::GeneralError,
             HubspotError::PartialFailure { .. } => ExitCode::GeneralError,
             HubspotError::Aborted { .. } => ExitCode::GeneralError,
+            HubspotError::Unsupported { .. } => ExitCode::GeneralError,
             HubspotError::DryRun(_) => ExitCode::Success,
         }
     }
@@ -93,6 +94,10 @@ pub enum HubspotError {
         failed: usize,
         total: usize,
     },
+
+    /// The command exists but is not implemented yet.
+    #[error("{message}")]
+    Unsupported { message: String, suggestion: String },
 
     /// The user declined an interactive confirmation.
     #[error("{message}")]
@@ -345,6 +350,21 @@ impl ErrorResponse {
                     ),
                     "Re-run only the failed inputs after fixing them".to_string(),
                 ],
+                docs_url: None,
+                retry: None,
+                field_errors: None,
+            },
+            HubspotError::Unsupported {
+                message,
+                suggestion,
+            } => ErrorInfo {
+                code: "NOT_IMPLEMENTED".to_string(),
+                message: message.clone(),
+                hint: None,
+                category: ErrorCategory::General,
+                http_status: None,
+                request_id: None,
+                suggestions: vec![suggestion.clone()],
                 docs_url: None,
                 retry: None,
                 field_errors: None,

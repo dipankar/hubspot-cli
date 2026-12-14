@@ -40,14 +40,7 @@ impl PrivateTokenAuth {
 
     /// Get the masked token for display.
     pub fn masked_token(&self) -> Option<String> {
-        self.token.as_ref().map(|t| {
-            let secret = t.expose_secret();
-            if secret.len() > 8 {
-                format!("{}...{}", &secret[..4], &secret[secret.len() - 4..])
-            } else {
-                "****".to_string()
-            }
-        })
+        self.token.as_ref().map(|t| mask_token(t.expose_secret()))
     }
 }
 
@@ -71,6 +64,22 @@ impl AuthProvider for PrivateTokenAuth {
 }
 
 /// Validate that a token looks like a HubSpot access token.
+/// Mask a token for display. Only the non-secret `pat-<region>-` prefix of a
+/// private app token is kept; nothing from the secret part is shown.
+pub fn mask_token(token: &str) -> String {
+    let mut parts = token.splitn(3, '-');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("pat"), Some(region), Some(_))
+            if !region.is_empty()
+                && region.len() <= 4
+                && region.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            format!("pat-{}-****", region)
+        }
+        _ => "****".to_string(),
+    }
+}
+
 pub fn validate_token_format(token: &str) -> bool {
     if token.is_empty() || token.len() <= 10 {
         return false;
@@ -155,7 +164,10 @@ mod tests {
     fn test_masked_token_long() {
         let auth = PrivateTokenAuth::from_token("pat-na1-12345678".to_string());
         let masked = auth.masked_token().unwrap();
-        assert_eq!(masked, "pat-...5678");
+        assert_eq!(masked, "pat-na1-****");
+        assert!(!masked.contains("5678"));
+        assert_eq!(mask_token("COabcdefghijklmnopqrstuvwxyz"), "****");
+        assert_eq!(mask_token("pat-na1"), "****");
     }
 
     #[test]

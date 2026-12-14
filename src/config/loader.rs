@@ -22,6 +22,20 @@ pub fn load_config() -> Result<Settings> {
     // Load from config file if it exists
     if config_file.exists() {
         let file_settings = load_from_file(&config_file)?;
+        let has_inline_token = file_settings
+            .profiles
+            .values()
+            .any(|p| p.access_token.is_some());
+        if has_inline_token {
+            if let Some(mode) = crate::auth::store::loose_permissions(&config_file) {
+                tracing::warn!(
+                    "{} contains an access token but has mode {:o}; run: chmod 600 {}",
+                    config_file.display(),
+                    mode,
+                    config_file.display()
+                );
+            }
+        }
         merge_settings(&mut settings, file_settings);
     }
 
@@ -121,8 +135,10 @@ fn apply_env_overrides(settings: &mut Settings) {
 fn ensure_default_profile(settings: &mut Settings) {
     let default_profile = settings.profiles.entry("default".to_string()).or_default();
 
-    // If no token source is configured, use HUBSPOT_ACCESS_TOKEN
-    if default_profile.access_token.is_none() && default_profile.access_token_env.is_none() {
+    // The default profile always reads HUBSPOT_ACCESS_TOKEN unless the
+    // config names another variable. The env var takes precedence over a
+    // token stored in the config file.
+    if default_profile.access_token_env.is_none() {
         default_profile.access_token_env = Some("HUBSPOT_ACCESS_TOKEN".to_string());
     }
 
@@ -136,18 +152,7 @@ fn ensure_default_profile(settings: &mut Settings) {
 
 /// Initialize the configuration directory and default config file.
 pub fn init_config() -> Result<bool> {
-    let config_dir = Settings::config_dir();
     let config_file = Settings::config_file();
-
-    // Create directory if it doesn't exist
-    if !config_dir.exists() {
-        fs::create_dir_all(&config_dir).map_err(|e| {
-            HubspotError::Io(std::io::Error::other(format!(
-                "Failed to create config directory: {}",
-                e
-            )))
-        })?;
-    }
 
     // Don't overwrite existing config
     if config_file.exists() {
@@ -180,10 +185,12 @@ max_retries = 3
 retry_delay_ms = 500
 # Maximum retry delay in milliseconds
 max_retry_delay_ms = 30000
-# Sustained request rate limit (requests per second)
-rate_limit_per_second = 15
+# Client-side throttle. HubSpot allows private apps 100 requests per
+# 10 seconds (190 on Professional/Enterprise); 9/s with a burst of 10
+# stays under the lower limit. 429s are retried either way.
+rate_limit_per_second = 9
 # Burst capacity for the rate limiter
-rate_limit_burst = 30
+rate_limit_burst = 10
 
 [cache]
 # Enable caching
@@ -226,9 +233,10 @@ access_token_env = "HUBSPOT_ACCESS_TOKEN"
 # api_base_url = "https://api.hubapi.com"
 "#;
 
-    fs::write(&config_file, default_config).map_err(|e| {
+    crate::auth::store::write_private_file(&config_file, default_config).map_err(|e| {
         HubspotError::Io(std::io::Error::other(format!(
-            "Failed to write config file: {}",
+            "Failed to write config file {}: {}",
+            config_file.display(),
             e
         )))
     })?;

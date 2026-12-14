@@ -8,7 +8,12 @@ use predicates::prelude::*;
 
 /// Get a command to run the hubspot binary.
 fn hubspot() -> Command {
-    assert_cmd::cargo_bin_cmd!("hubspot")
+    let mut cmd = assert_cmd::cargo_bin_cmd!("hubspot");
+    // Never read the developer's real config or reach the real API.
+    cmd.env("HUBSPOT_CONFIG_FILE", "/nonexistent/hubspot-cli-test.toml")
+        .env("HUBSPOT_API_BASE_URL", "http://127.0.0.1:9")
+        .env_remove("HUBSPOT_PROFILE");
+    cmd
 }
 
 #[test]

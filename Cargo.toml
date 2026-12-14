@@ -41,6 +41,8 @@ directories = "6"
 dirs = "6"
 dotenvy = "0.15"
 toml = "0.8"
+# Comment-preserving edits when storing a token in the config file.
+toml_edit = "0.22"
 
 # Caching
 # tokio runtime (the CLI already runs on tokio); avoids the unmaintained
