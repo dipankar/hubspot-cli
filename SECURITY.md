@@ -9,7 +9,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in `hubspot-cli`, please report it privately by emailing the maintainers at **security@dipankar.name**.
+If you discover a security vulnerability in `hubspot-cli`, please report it privately through GitHub: **[Report a vulnerability](https://github.com/dipankar/hubspot-cli/security/advisories/new)** (Security tab → "Report a vulnerability"). Please do not open a public issue for a security problem.
 
 Please include:
 - A description of the vulnerability
