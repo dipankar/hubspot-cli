@@ -26,7 +26,7 @@ tokio = { version = "1", features = ["full"] }
 
 # HTTP Client
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
-reqwest-middleware = "0.4"
+reqwest-middleware = "0.5"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -38,11 +38,11 @@ anyhow = "1.0"
 
 # Configuration
 directories = "6"
-dirs = "6"
+dirs = "7"
 dotenvy = "0.15"
-toml = "0.8"
+toml = "1.2"
 # Comment-preserving edits when storing a token in the config file.
-toml_edit = "0.22"
+toml_edit = "0.25"
 
 # Caching
 # tokio runtime (the CLI already runs on tokio); avoids the unmaintained
@@ -50,7 +50,7 @@ toml_edit = "0.22"
 cacache = { version = "13", default-features = false, features = ["tokio-runtime"] }
 
 # Rate Limiting
-governor = "0.8"
+governor = "0.10"
 nonzero_ext = "0.3"
 
 # Logging & Tracing
@@ -61,16 +61,16 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 secrecy = { version = "0.10", features = ["serde"] }
-base64 = "0.22"
+base64 = "0.23"
 
 # Terminal Output
-comfy-table = "7"
+comfy-table = "8"
 
 # Async utilities
 async-trait = "0.1"
 futures = "0.3"
 rand = "0.10.1"
-sha2 = "0.10.9"
+sha2 = "0.11.3"
 hex = "0.4.3"
 
 [dev-dependencies]
